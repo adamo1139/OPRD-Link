@@ -117,7 +117,7 @@ Duży gradient informuje, że strata może zmienić ucznia. Użyteczność tej z
 **Propozycja do recenzji.** Jeżeli mamy poprawne odpowiedzi referencyjne, mierzymy przewagę nauczyciela na wspólnych prefiksach
 
 $$
-A_t=\log p_T(y_t\mid y_{<t},x)-\log p_S(y_t\mid y_{<t},x).
+A_t=\log p_T(y_t\mid y_{1:t-1},x)-\log p_S(y_t\mid y_{1:t-1},x).
 $$
 
 Dla każdej pary porównujemy lukę geometryczną na pozycjach z dodatnim $A_t$ i na pozycjach kontrolnych dobranych pod względem częstości tokenu i długości kontekstu. Sprawdzamy, czy nadwyżka luki powtarza się w różnych rozmowach. Przewaga na wyjściu jest wspólna dla warstw, więc sama nie identyfikuje odpowiedzialnego bloku. Dla tej analizy potrzebujemy wydzielonej próbki referencyjnej spoza testu. Logarytm prawdopodobieństwa tokenu wylosowanego przez ucznia nie potwierdza jego poprawności.
