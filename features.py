@@ -24,7 +24,7 @@ def microbatches(seqs, max_tokens, max_sequences):
     return out
 
 
-def capture(model, seqs, device, extras=False):
+def capture(model, seqs, device, extras=False, *, inputs=None, retain_states=True):
     """Hooks only retain selected tokens. Delta is formed in FP32 before PCA."""
     width = max(len(s["ids"]) for s in seqs)
     ids = torch.zeros(len(seqs), width, dtype=torch.long)
@@ -62,8 +62,9 @@ def capture(model, seqs, device, extras=False):
         def add(h):
             stack.callback(h.remove)
 
-        layers = blocks(model)
-        add(layers[0].register_forward_pre_hook(first, with_kwargs=True))
+        layers = blocks(model) if retain_states else []
+        if layers:
+            add(layers[0].register_forward_pre_hook(first, with_kwargs=True))
         for i, layer in enumerate(layers):
             add(
                 layer.register_forward_hook(
@@ -83,7 +84,8 @@ def capture(model, seqs, device, extras=False):
                 if gate is not None:
                     add(gate.register_forward_hook(gate_hook(i)))
         ids = ids.to(device)
-        last = model.model(input_ids=ids, attention_mask=mask.to(device), use_cache=False).last_hidden_state
+        kwargs = {"input_ids": ids} if inputs is None else {"inputs_embeds": inputs}
+        last = model.model(**kwargs, attention_mask=mask.to(device), use_cache=False).last_hidden_state
     # Do differentiable indexing OUTSIDE checkpointed layer calls. Removed hooks
     # are not repeated on backward, so saving indices in them breaks recomputation.
     for i in states:

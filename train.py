@@ -2,6 +2,7 @@
 """OPRD-Link training on fresh SGLang responses."""
 
 import argparse
+import pipeline
 import json
 import os
 import random
@@ -140,13 +141,19 @@ def build_model(args, device):
 
     model = AutoModelForCausalLM.from_pretrained(
         args.student, dtype=torch.bfloat16, attn_implementation=args.attn, trust_remote_code=True
-    ).to(device)
+    )
+    if args.parallel == "pp6":
+        pipeline.partition(model, dist.get_rank(), args)
+    model.to(device)
     patch_model(model, chunk_tokens=args.moe_chunk_tokens)
     if args.grad_ckpt:
         model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     for name, parameter in model.named_parameters():
         parameter.requires_grad_(
-            not (name.startswith(("lm_head", "model.norm.")) or ".mlp.gate.weight" in name)
+            not (
+                (args.objective == "link" and name.startswith(("lm_head", "model.norm.")))
+                or ".mlp.gate.weight" in name
+            )
         )
     # Keep training mode for activation checkpointing, but disable dropout so
     # training representations and rollout policy do not differ due to dropout.
@@ -156,6 +163,10 @@ def build_model(args, device):
         for attr in ("attention_dropout", "hidden_dropout", "dropout"):
             if isinstance(getattr(module, attr, None), float):
                 setattr(module, attr, 0.0)
+    if args.parallel == "pp6":
+        for _, block in moe_blocks(model):
+            block.gate.float()
+        return model
     mp = MixedPrecisionPolicy(param_dtype=torch.bfloat16, reduce_dtype=torch.float32)
 
     # FP32 masters with BF16 forward / FP32 reduce. Frozen head is outside
@@ -179,13 +190,17 @@ def build_model(args, device):
     return model
 
 
-def export_hf(model, out_dir, src_dir):
+def export_hf(model, out_dir, src_dir, pp_control=None):
     """Pelne wagi (wszystkie rangi wolaja) -> rank 0 zapisuje katalog HF ladowalny przez SGLang/HF."""
     from safetensors.torch import save_file
 
     sd = {}
-    for name, tensor in model.state_dict().items():
-        full = checkpoint_tensor(name, tensor)
+    tensors = (
+        pipeline.stream(model, next(model.parameters()).device, pp_control, export=True)
+        if pp_control is not None
+        else ((name, checkpoint_tensor(name, tensor)) for name, tensor in model.state_dict().items())
+    )
+    for name, full in tensors:
         if dist.get_rank() == 0:
             sd.update({key: value.contiguous() for key, value in hf_views(name, full.cpu())})
         del full
@@ -211,7 +226,12 @@ def export_hf(model, out_dir, src_dir):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--student", required=True)
-    p.add_argument("--link", required=True)
+    p.add_argument("--link")
+    p.add_argument("--parallel", choices=["fsdp2", "pp6"], default="fsdp2")
+    p.add_argument("--objective", choices=["link", "poweropd", "link-poweropd"], default="link")
+    p.add_argument("--power-alpha", type=float, default=10.0)
+    p.add_argument("--power-weight", type=float, default=1.0)
+    p.add_argument("--opd-logit-chunk", type=int, default=128)
     p.add_argument("--edge-chunk", type=int, default=4)
     p.add_argument("--norm-weight", type=float, default=0.1)
     p.add_argument("--delta-weight", type=float, default=0.5)
@@ -252,7 +272,6 @@ def main():
     p.add_argument(
         "--micro-sequences",
         type=int,
-        default=32,
         help="Maks. sekwencji na forward; reszta przez akumulacje.",
     )
     p.add_argument(
@@ -284,6 +303,15 @@ def main():
     p.add_argument("--wandb-mode", choices=["online", "offline", "disabled"], default="online")
     p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
+    pp = args.parallel == "pp6"
+    if args.micro_sequences is None:
+        args.micro_sequences = 8 if pp else 32
+    if not pp and args.objective != "link":
+        p.error("PowerOPD requires --parallel pp6 in this trainer")
+    if args.objective != "poweropd" and not args.link:
+        p.error("Link requires --link")
+    if not (0 < args.power_weight < np.inf and 0 < args.power_alpha < np.inf and args.opd_logit_chunk > 0):
+        p.error("Invalid PowerOPD configuration")
     if args.edge_chunk < 1 or not 0 <= args.delta_weight <= 1 or not 0 <= args.norm_weight < np.inf:
         p.error("Invalid chunk or Link loss weights")
     try:
@@ -341,11 +369,17 @@ def main():
             raise RuntimeError(value)
         return value
 
-    if args.global_batch_size < world:
+    if not pp and args.global_batch_size < world:
         p.error("Global batch must cover each training rank")
-    link = load_link(args.link, "student", device)
+    if pp and world != 6:
+        p.error("PP6 requires six training processes")
+    link = (
+        load_link(args.link, "student", device) if args.objective != "poweropd" else {"digest": "poweropd"}
+    )
 
     def verify():
+        if args.objective == "poweropd":
+            return link["digest"]
         data = torch.load(args.link, map_location="cpu", weights_only=True)
         if data["identity"]["student"] != identity(args.student):
             raise ValueError("Adapter belongs to a different student")
@@ -369,10 +403,17 @@ def main():
 
     tok = AutoTokenizer.from_pretrained(args.student)
     model = build_model(args, device)
-    params = [p for p in model.parameters() if p.requires_grad]
+    pairs = pipeline.masters(model) if pp else []
+    params = [m for _, m in pairs] if pp else [p for p in model.parameters() if p.requires_grad]
     n_train = sum(p.numel() for p in params)  # DTensor: numel globalny
+    if pp:
+        total = torch.tensor(n_train, device=device)
+        dist.all_reduce(total)
+        n_train = int(total)
     log0(f"world {world}, trainable parameters {n_train / 1e9:.2f}B")
-    log0(f"OPRD-Link {args.link_digest}, frozen router, final norm and head")
+    log0(
+        f"{args.parallel} objective={args.objective}, frozen routers, alpha={args.power_alpha}, power_weight={args.power_weight}, digest={args.link_digest}"
+    )
     log0(
         f"global batch {args.global_batch_size} odpowiedzi = {args.prompts_per_step} promptow x {args.samples}; "
         f"{world} rang treningu, micro-sequences={args.micro_sequences}, akumulacja gradientow"
@@ -390,7 +431,9 @@ def main():
 
     def gate_hook(name):
         def hook(_m, _i, o):
-            load[name] = load.get(name, 0) + torch.bincount(o[0].reshape(-1), minlength=_m.num_experts)
+            load[name] = load.get(name, 0) + torch.histc(
+                o[0].int(), bins=_m.num_experts, min=0, max=_m.num_experts - 1
+            )
 
         return hook
 
@@ -412,7 +455,13 @@ def main():
 
     rank0_call(setup_sync)
     log0("SYNC PROBE start: unchanged model.norm.weight -> SGLang (NCCL)")
-    sync_model(model, sender, rank0_call, names=["model.norm.weight"])
+
+    def update_serving(names=None):
+        if pp:
+            return pipeline.sync(model, sender, rank0_call, device, control, names)
+        return sync_model(model, sender, rank0_call, names=names)
+
+    update_serving(["model.norm.weight"])
     log0("SYNC PROBE OK")
     metrics_f = open(out / "metrics.jsonl", "a") if rank == 0 else None
     wb = None
@@ -483,7 +532,7 @@ def main():
         t0 = time.time()
         log0(f"STEP {step}/{args.steps}: rollout + teacher, global batch={args.global_batch_size}")
         seqs = rank0_call(lambda: ro.batch())
-        log0(f"STEP {step}: batch odebrany przez rangi; przygotowanie FSDP")
+        log0(f"STEP {step}: batch odebrany przez rangi; {args.parallel}")
         t_roll = time.time() - t0
         if len(seqs) != args.global_batch_size:
             raise ValueError("Incomplete training batch")
@@ -495,16 +544,31 @@ def main():
                 torch.cuda.synchronize(device)
                 log0(f"STEP {step}: TRAIN microbatch {k}/{count}, elapsed={time.time() - t0:.1f}s")
 
-        stats = run_batch(model, seqs, link, args, device, progress, control)
+        stats = (pipeline.run_batch if pp else run_batch)(
+            model, seqs, link, args, device, progress, control
+        )
         t_roll += stats.pop("teacher_seconds")
         log0(f"STEP {step}: OPTIMIZER start")
-        grad_norm = torch.nn.utils.clip_grad_norm_(params, args.grad_clip, error_if_nonfinite=True)
+        grad_norm = (
+            pipeline.clip(params, args.grad_clip)
+            if pp
+            else torch.nn.utils.clip_grad_norm_(params, args.grad_clip, error_if_nonfinite=True)
+        )
         used_lr = opt.param_groups[0]["lr"]
         opt.step()
+        with torch.no_grad():
+            for param, master in pairs:
+                param.copy_(master)
         sched.step()
         opt.zero_grad(set_to_none=True)
         expert = None
-        if load:
+        if pp and getattr(model.config, "num_experts", 0):
+            expert = torch.zeros(model.config.num_hidden_layers, model.config.num_experts, device=device)
+            for name, v in load.items():
+                expert[int(name.split(".")[2]) + model.offset] = v
+            dist.all_reduce(expert)
+            expert = expert[expert.sum(1) > 0]
+        elif load:
             expert = torch.stack([v for _, v in sorted(load.items())]).float()
             dist.all_reduce(expert)
         torch.cuda.synchronize(device)
@@ -512,7 +576,7 @@ def main():
 
         t1 = time.time()
         log0(f"STEP {step}: SYNC start (NCCL)")
-        sync_metrics = sync_model(model, sender, rank0_call)
+        sync_metrics = update_serving()
         log0(f"STEP {step}: SYNC done")
         t_sync = time.time() - t1
         memory = torch.tensor(
@@ -563,11 +627,11 @@ def main():
             evaluate(step)
         if args.rolling_save_every and step % args.rolling_save_every == 0:
             rolling = out / "rolling"
-            export_hf(model, rolling / f".step_{step:05d}.tmp", args.student)
+            export_hf(model, rolling / f".step_{step:05d}.tmp", args.student, control if pp else None)
             rank0_call(lambda: publish_rolling_checkpoint(rolling, step))
             log0(f"rolling checkpoint {rolling / 'latest'} (step {step}, weights only)")
         if step % args.save_every == 0 or step == args.steps:
-            export_hf(model, out / f"step_{step:05d}", args.student)
+            export_hf(model, out / f"step_{step:05d}", args.student, control if pp else None)
 
             def finish_checkpoint():
                 (out / f"step_{step:05d}" / "checkpoint_complete").touch()

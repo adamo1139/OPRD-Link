@@ -49,9 +49,15 @@ def summary(run):
         "delta_global_distance",
         "delta_channel_distance",
         "delta_norm_error",
+        "opd_surrogate",
+        "student_nll",
+        "teacher_nll",
+        "train_rollout_logp_abs_diff",
         "grad_norm",
         "kl_k1",
     ):
+        if key not in train[0]:
+            continue
         first, last = (
             mean(r[key] for r in group) for group in (train[:width], train[-width:])
         )
@@ -62,6 +68,20 @@ def summary(run):
     ]
     sequences = sum(r["sequences"] for r in train)
     tokens = sum(r["tokens"] for r in train)
+    mode = args.get("objective", "link")
+    method = "OPRD-Link 256D" if mode == "link" else mode
+    details = []
+    if mode != "poweropd":
+        details.append(
+            f"Link SHA-256 `{args['link_digest']}`. Hidden weight {1 - args['delta_weight']:g}, residual change weight {args['delta_weight']:g}, log-norm coefficient {args['norm_weight']:g}."
+        )
+    if mode != "link":
+        details.append(
+            f"Sampled-token PowerOPD with alpha {args['power_alpha']:g} and coefficient {args['power_weight'] if mode == 'link-poweropd' else 1:g}. The final normalization and output head were trainable."
+        )
+    else:
+        details.append("Frozen final normalization and output head.")
+    description = " ".join(details)
     return (
         f"""---
 language: pl
@@ -73,19 +93,17 @@ tags:
 - experimental
 ---
 
-# Poziomka Run15 · OPRD-Link 256D · step {steps}
+# Poziomka Run15 · {method} · step {steps}
 
-Experimental Polish MoE checkpoint after representation distillation, before any token-level repair.
+Experimental Polish MoE checkpoint trained with {args.get("parallel", "fsdp2")}.
 This is a standalone student. Inference requires the included Bailing model code. Review it before enabling `trust_remote_code` and pin a revision.
 
-[Poziomka Run15](https://huggingface.co/cpral/poziomka_instruct_eksperyment_bieg15_5214) generated **{sequences:,} responses** ({tokens:,} response tokens).
-[OPRD-Link](https://github.com/adamo1139/OPRD-Link) aligned 16 student blocks with 40 blocks of [Instruktor Lotnictwa 7B 2](https://huggingface.co/cpral/instruktor-lotnictwa-7B-2-hf) using separate frozen transport plans for hidden states and residual changes.
+The student generated **{sequences:,} responses** ({tokens:,} response tokens) during training with [OPRD-Link](https://github.com/adamo1139/OPRD-Link) and [Instruktor Lotnictwa 7B 2](https://huggingface.co/cpral/instruktor-lotnictwa-7B-2-hf).
 
 - AdamW, peak LR {args["lr"]}, {int(steps * args["warmup"])} warmup steps, {args["lr_schedule"]} schedule after warmup, global batch {args["global_batch_size"]}.
 - Maximum response length {args["max_new_tokens"]} tokens. Full sequence limit {args["max_seq_len"]}.
-- Hidden weight {1 - args["delta_weight"]:g}, residual change weight {args["delta_weight"]:g}, log-norm penalty coefficient {args["norm_weight"]:g}.
-- Frozen router weights, final normalization and output head. Export in BF16 with FP32 routers.
-- Link SHA-256 `{args["link_digest"]}`.
+- {description}
+- Frozen router weights. Export in BF16 with FP32 routers.
 
 ## Training diagnostics
 

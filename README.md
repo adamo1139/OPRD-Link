@@ -55,3 +55,27 @@ OMP_NUM_THREADS=2 python check_moe.py /ścieżka/do/lokalnego/modelu/Run15
 Drugi test używa kodu Poziomki z losowymi małymi wagami. Obsługa dotyczy dekoderów w układzie Llama i BailingMoeV2 z osobną głowicą, wymaga też obsługi ucznia przez SGLang. Procedury R&D ze szkicu dotyczące zweryfikowanych referencji, diagnostyki spójności map i próbkowania rzadkich ekspertów pozostają do sprawdzenia.
 
 Infrastruktura uruchamiania, komunikacji, eksportu, testy i część pętli treningowej pochodzą z adamo1139/poziomka-destylacja (df27da4, oprd_bridge) i adamo1139/simopd (daa9c22). Zobacz LICENSE.runtime.
+
+## PP6 z harmonogramem 1F1B
+
+GPU 0 obsługuje SGLang, GPU 1 liczy logproby nauczyciela. GPU 2–7 mają kolejne grupy 3, 3, 3, 3, 2 i 2 bloków Poziomki Run15. Pierwszy etap zawiera embedding, ostatni końcową normalizację i głowicę. Każdy etap przechowuje swoje wagi BF16, kopię FP32 dla AdamW i akumuluje gradienty w FP32. Globalne przycinanie gradientu obejmuje wszystkie etapy. Każdy mikrobatch przechodzi przez wszystkie sześć etapów. W obrębie kroku generacja i scoring poprzedzają 1F1B. Po kroku wagi trafiają przez rangę 0 do SGLanga bez zapisu na dysk.
+
+Pełny PowerOPD z Link-50 na riggu uruchamia `bash poweropd_pp6.sh`. Domyślnie zaczyna od step_00050 z 24 grudnia, z nowym AdamW, tworzy nowy katalog, 90 kroków i 32 mikrobatche po 8 sekwencji przy GBS 256. Ścieżki można ustawić przez LINK_STUDENT i LINK_OUT. Przed pierwszym długim przebiegiem można sprawdzić cały cykl łącznie z drugim krokiem i eksportem.
+
+~~~bash
+bash poweropd_pp6.sh --steps 2 --eval-n 8 --rolling-save-every 0
+~~~
+
+W ogólnym launcherze wybierz LINK_PARALLEL=pp6 i LINK_OBJECTIVE:
+
+- `poweropd` wykorzystuje wyłącznie logproby z bieżących odpowiedzi ucznia. Nagroda tokenu to p_teacher^α − p_rollout^α z odłączonym gradientem. Domyślne α wynosi 10.
+- `link` zachowuje zamrożoną głowicę i final norm. Wymaga oryginalnego ucznia zgodnego z adapterem.
+- `link-poweropd` dodaje do Linka stratę PowerOPD pomnożoną przez `--power-weight` (domyślnie 1). Każdy etap dodaje gradient lokalnych strat reprezentacji do gradientu otrzymanego z kolejnego etapu. Głowica i final norm są trenowalne w obu wariantach z PowerOPD. Routery pozostają zamrożone.
+
+~~~bash
+LINK_PARALLEL=pp6 LINK_OBJECTIVE=link-poweropd bash run_rig.sh train \
+  --steps 3 --global-batch-size 256 --micro-sequences 8 --micro-tokens 16384 \
+  --power-alpha 10 --power-weight 1 --eval-n 8 --rolling-save-every 0
+~~~
+
+Metryka `padding_ratio` podaje udział paddingu we wszystkich pozycjach mikrobatchy. Przy OOM na etapach PP zmniejsz `--micro-sequences` do 4. Domyślny tryb `run_rig.sh train` bez zmiennych pozostaje FSDP2 z Linkiem. Test referencyjny na CPU uruchamia `OMP_NUM_THREADS=1 python -m unittest test_pipeline`. Opcjonalne TEST_BAILING wskazuje lokalny katalog z zaufanym kodem Poziomki do testu na małym losowym MoE.

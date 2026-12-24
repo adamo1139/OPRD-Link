@@ -1,5 +1,5 @@
 #!/bin/bash
-# OPRD-Link na riggu (8x 3090 Ti): GPU0 SGLang, GPU1 nauczyciel, GPU2-7 trening (FSDP, 6 rang).
+# OPRD-Link na riggu (8x 3090 Ti): GPU0 SGLang, GPU1 nauczyciel, GPU2-7 trening (FSDP2 lub PP6).
 # Shared models/data/venv are read-only; outputs use a separate LINK_ROOT.
 set -euo pipefail
 # Wymagana konfiguracja rigga 8x3090 Ti: bez SHM, P2P przez topologie SYS.
@@ -24,18 +24,28 @@ PY=${LINK_PY:-$ASSETS/.venv-train/bin/python}
 SG_PORT=${LINK_SG_PORT:-30400}
 TEACHER_PORT=${LINK_TEACHER_PORT:-30401}
 ADAPTER=${LINK_ADAPTER:-$LINK_ROOT/adapter/link.pt}
+PARALLEL=${LINK_PARALLEL:-fsdp2}
+OBJECTIVE=${LINK_OBJECTIVE:-link}
+LINK_ARGS=(--link "$ADAPTER")
+if [[ "$MODE" == train ]]; then
+  case "$PARALLEL/$OBJECTIVE" in
+    pp6/poweropd) LINK_ARGS=() ;;
+    pp6/link|pp6/link-poweropd|fsdp2/link) ;;
+    *) echo "Unsupported LINK_PARALLEL / LINK_OBJECTIVE" >&2; exit 2 ;;
+  esac
+fi
 if [[ "$MODE" == fit ]]; then
   OUT=${LINK_FIT_OUT:-$LINK_ROOT/adapter}
   [[ ! -e "$OUT/link.pt" && ! -e "$OUT/sequences.jsonl" ]] || { echo "Choose a new LINK_FIT_OUT"; exit 1; }
 else
-  [[ -f "$ADAPTER" ]] || { echo "Missing adapter: $ADAPTER"; exit 1; }
+  [[ "$OBJECTIVE" == poweropd || -f "$ADAPTER" ]] || { echo "Missing adapter: $ADAPTER"; exit 1; }
 fi
 SG_CONCURRENCY=${SG_CONCURRENCY:-128}
 SG_MEM_FRACTION=${SG_MEM_FRACTION:-0.75}
 SG_CONTEXT_LENGTH=${SG_CONTEXT_LENGTH:-4096}
 for arg in "$@"; do
   case "$arg" in
-    --student|--student=*|--teacher|--teacher=*|--sglang|--sglang=*|--out|--out=*|--link|--link=*)
+    --parallel|--parallel=*|--objective|--objective=*|--student|--student=*|--teacher|--teacher=*|--sglang|--sglang=*|--out|--out=*|--link|--link=*)
       echo "Use LINK_* environment variables for paths, ports and link." >&2
       exit 1 ;;
   esac
@@ -109,7 +119,7 @@ if [[ "$MODE" == fit ]]; then
   exit 0
 fi
 CUDA_VISIBLE_DEVICES=1 "$PY" -u "$HERE/teacher_server.py" --teacher "$TEACHER" \
-  --port "$TEACHER_PORT" --link "$ADAPTER" --batch-tokens "${TEACHER_BATCH_TOKENS:-16384}" > "$OUT/teacher.log" 2>&1 &
+  --port "$TEACHER_PORT" "${LINK_ARGS[@]}" --batch-tokens "${TEACHER_BATCH_TOKENS:-16384}" > "$OUT/teacher.log" 2>&1 &
 T_PID=$!
 until curl -sf -m 2 "http://127.0.0.1:$TEACHER_PORT/" >/dev/null; do
   kill -0 "$T_PID" || { tail -n 60 "$OUT/teacher.log"; exit 1; }
@@ -125,5 +135,5 @@ echo "Allocator treningu: $TRAIN_ALLOC_CONF"
 PYTORCH_ALLOC_CONF="$TRAIN_ALLOC_CONF" PYTORCH_CUDA_ALLOC_CONF="$TRAIN_ALLOC_CONF" \
 CUDA_VISIBLE_DEVICES=2,3,4,5,6,7 "$PY" -m torch.distributed.run --standalone --nproc-per-node 6 "$HERE/train.py" \
   --student "$STUDENT" --prompts "$TRAIN_PROMPTS" --eval-prompts "$EVAL_PROMPTS" \
-  --link "$ADAPTER" --out "$OUT" --sglang "http://127.0.0.1:$SG_PORT" \
+  --parallel "$PARALLEL" --objective "$OBJECTIVE" "${LINK_ARGS[@]}" --out "$OUT" --sglang "http://127.0.0.1:$SG_PORT" \
   --teacher "http://127.0.0.1:$TEACHER_PORT" "$@" 2>&1 | tee -a "$OUT/train.log"

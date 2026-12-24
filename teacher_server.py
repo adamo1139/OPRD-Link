@@ -38,21 +38,30 @@ def request(url, seqs, digest, targets=True):
 def score(model, link, rows, device, budget, targets):
     head = model.get_output_embeddings()
     for batch in microbatches(rows, budget, 32):
-        states, _, last, ids = capture(model, batch, device)
+        states, _, last, ids = capture(model, batch, device, retain_states=targets)
         if targets:
             z = targets_for(states, link).cpu()
-        offset = 0
+        # One host transfer for all sampled log probabilities in this microbatch.
+        hidden, labels = [], []
         for b, s in enumerate(batch):
             start, end = s["start"], len(s["ids"])
+            hidden.append(last[b, start - 1 : end - 1])
+            labels.append(ids[b, start:end])
+        h, y = torch.cat(hidden), torch.cat(labels)
+        lp = torch.cat(
+            [
+                -F.cross_entropy(head(x).float(), target, reduction="none")
+                for x, target in zip(h.split(512), y.split(512))
+            ]
+        ).cpu()
+        offset = 0
+        for s in batch:
+            stop = offset + len(s["ids"]) - s["start"]
             if targets:
-                s["z"] = z[:, :, offset : offset + end - start].contiguous()
-                offset += end - start
-            lp = []
-            for pos in range(start, end, 128):
-                stop = min(end, pos + 128)
-                logits = head(last[b, pos - 1 : stop - 1]).float()
-                lp.append(-F.cross_entropy(logits, ids[b, pos:stop], reduction="none"))
-            s["logp"] = torch.cat(lp).tolist()
+                s["z"] = z[:, :, offset:stop].contiguous()
+            s["logp"] = lp[offset:stop].tolist()
+            offset = stop
+        del h, hidden
         del last, states
 
 
@@ -70,10 +79,10 @@ def server(port, model, link, device, budget):
                     raise ValueError("Wrong endpoint or adapter")
                 rows = payload["seqs"]
                 score(model, link, rows, device, budget, payload["targets"])
-                basis = link["hidden"]["basis"]
+                shape = list(link["hidden"]["basis"].shape[::2]) if payload["targets"] else None
                 header = (
                     json.dumps(
-                        dict(logp=[r["logp"] for r in rows], shape=[len(basis), basis.shape[-1]]),
+                        dict(logp=[r["logp"] for r in rows], shape=shape),
                         allow_nan=False,
                     ).encode()
                     + b"\n"
@@ -94,10 +103,10 @@ def server(port, model, link, device, budget):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--teacher", required=True)
-    p.add_argument("--link", required=True)
+    p.add_argument("--link")
     p.add_argument("--port", type=int, default=30401)
     p.add_argument("--batch-tokens", type=int, default=2048)
     a = p.parse_args()
-    link = load_link(a.link, "teacher", "cuda:0", a.teacher)
+    link = load_link(a.link, "teacher", "cuda:0", a.teacher) if a.link else {"digest": "poweropd"}
     model = load_model(a.teacher, "cuda:0")
     server(a.port, model, link, "cuda:0", a.batch_tokens).serve_forever()

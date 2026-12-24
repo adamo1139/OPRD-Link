@@ -11,6 +11,10 @@ from teacher_server import request
 
 def link_loss(model, mb, link, device, args):
     states, _, _, _ = capture(model, mb, device)
+    return geometry_loss(states, mb, link, args, device)
+
+
+def geometry_loss(states, mb, link, args, device, offset=0):
     targets = torch.cat([s["z"] for s in mb], dim=2).to(device)
     total = 0.0
     stats = {}
@@ -19,9 +23,9 @@ def link_loss(model, mb, link, device, args):
         sums = torch.zeros(3, device=device)
         weight = (1 - args.delta_weight, args.delta_weight)[k]
         for i in range(len(states) - 1):
-            z = project(feature(states, i, q), edge, i)
+            z = project(feature(states, i, q), edge, i + offset)
             loss, terms = layer_loss(
-                z, targets[k], edge, i, link["channel"], args.edge_chunk, args.norm_weight
+                z, targets[k], edge, i + offset, link["channel"], args.edge_chunk, args.norm_weight
             )
             sums += terms
             total = total + weight * loss

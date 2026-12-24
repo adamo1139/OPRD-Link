@@ -1,0 +1,141 @@
+import os
+import tempfile
+import unittest
+from datetime import timedelta
+from types import SimpleNamespace
+import torch
+import torch.distributed as dist
+import torch.multiprocessing as mp
+
+import pipeline
+from batch_runtime import link_loss
+from test_link import tiny
+from opd_loss import surrogate, response_inputs
+
+
+def worker(rank, store, path):
+    torch.set_num_threads(1)
+    dist.init_process_group(
+        "gloo", rank=rank, world_size=6, init_method="file://" + store, timeout=timedelta(seconds=45)
+    )
+    try:
+        for mode in ("link-poweropd", "link", "poweropd"):
+            compare(rank, mode, path)
+    except Exception:
+        import traceback
+
+        traceback.print_exc()
+        raise
+    finally:
+        dist.destroy_process_group()
+
+
+def compare(rank, mode, path):
+    from copy import deepcopy
+
+    torch.manual_seed(13)
+    if path:
+        from transformers import AutoModelForCausalLM, AutoConfig
+        from moe_fast import patch_model
+
+        config = AutoConfig.from_pretrained(path, trust_remote_code=True)
+        config.update(
+            dict(
+                hidden_size=16,
+                intermediate_size=32,
+                vocab_size=64,
+                head_dim=8,
+                num_attention_heads=2,
+                num_key_value_heads=1,
+                num_hidden_layers=16,
+                num_experts=4,
+                num_experts_per_tok=2,
+                moe_intermediate_size=8,
+                moe_shared_expert_intermediate_size=8,
+                n_group=1,
+                topk_group=1,
+            )
+        )
+        ref = AutoModelForCausalLM.from_config(config, trust_remote_code=True, attn_implementation="sdpa")
+        patch_model(ref, chunk_tokens=8)
+    else:
+        ref = tiny(16, 16)
+    ref.float().train()
+    args = SimpleNamespace(
+        objective=mode,
+        opd_logit_chunk=3,
+        power_alpha=10.0,
+        power_weight=0.7,
+        micro_tokens=64,
+        micro_sequences=2,
+        delta_weight=0.5,
+        norm_weight=0.1,
+        edge_chunk=2,
+    )
+    stage = pipeline.partition(deepcopy(ref), rank, args)
+    stage.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    edge = dict(
+        mean=torch.zeros(16, 16),
+        basis=torch.randn(16, 16, 4),
+        plan=torch.ones(16, 2) / 32,
+        rotation=torch.eye(4).expand(16, 2, 4, 4),
+        scale=torch.ones(16, 2),
+        perm=torch.arange(4).expand(16, 2, 4, 4),
+    )
+    link = dict(channel=2, hidden=edge, delta=edge)
+    seqs = [
+        dict(
+            ids=torch.randint(1, 63, (4 + i % 6,)).tolist(),
+            start=2 + i % 6,
+            z=torch.randn(2, 2, 2, 4),
+            s_logp=[-0.1, -0.4],
+            t_logp=[-0.3, -0.03],
+        )
+        for i in range(15 if mode == "link-poweropd" else 3)
+    ]
+    pairs = pipeline.masters(stage)
+    stats = pipeline.train_pipeline(stage, seqs, link, args, "cpu", lambda *_: None)
+    total = 0.0
+    for mb in pipeline.microbatches(seqs, args.micro_tokens, args.micro_sequences):
+        loss = 0.0
+        if mode != "poweropd":
+            loss = link_loss(ref, mb, link, "cpu", args)[0]
+        if mode != "link":
+            last = pipeline.capture(ref, mb, "cpu")[2]
+            h, y, s, t = response_inputs(last, mb)
+            lp = ref.lm_head(h).float().log_softmax(-1).gather(1, y[:, None]).squeeze(1)
+            loss = loss + (0.7 if mode != "poweropd" else 1.0) * surrogate(lp, s, t, "power", 10.0)
+        loss = loss / (len(seqs) * 2)
+        loss.backward()
+        total += loss.item()
+    torch.testing.assert_close(stats["loss"], total, atol=2e-6, rtol=1e-5)
+    params = dict(ref.named_parameters())
+    grads = {id(p): m.grad for p, m in pairs}
+    for key, v in pipeline.local_state(stage).items():
+        if key not in params:
+            continue
+        name = key
+        if key.startswith("model.layers."):
+            bits = key.split(".")
+            bits[2] = str(int(bits[2]) - stage.offset)
+            name = ".".join(bits)
+        torch.testing.assert_close(
+            grads[id(stage.get_parameter(name))], params[key].grad, atol=2e-5, rtol=2e-4, msg=key
+        )
+    norm = pipeline.clip([m for _, m in pairs], 1.0)
+    torch.testing.assert_close(
+        norm, torch.nn.utils.clip_grad_norm_(ref.parameters(), 1.0), rtol=1e-4, atol=1e-5
+    )
+    state = dict(pipeline.stream(stage, "cpu", dist.group.WORLD, export=True))
+    if rank == 0:
+        assert set(state) == set(ref.state_dict())
+        for k, v in ref.state_dict().items():
+            torch.testing.assert_close(state[k], pipeline.checkpoint_tensor(k, v))
+
+
+class PPTest(unittest.TestCase):
+    def test_six_stages(self):
+        with tempfile.TemporaryDirectory() as td:
+            mp.start_processes(
+                worker, args=(td + "/store", os.getenv("TEST_BAILING")), nprocs=6, start_method="spawn"
+            )

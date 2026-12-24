@@ -19,7 +19,9 @@ class TrainingCharts:
 
     def plots(self, plot):
         groups = {
-            "link_loss": ("Link loss", ["train/loss"]),
+            "link_loss": ("Training objective", ["train/loss", "train/link_loss"]),
+            "poweropd": ("PowerOPD surrogate", ["train/opd_surrogate"]),
+            "logp_gap": ("Train vs rollout log probability", ["train/train_rollout_logp_abs_diff"]),
             "geometry": (
                 "Angular distance",
                 [f"train/{q}_{k}_distance" for q in ("hidden", "delta") for k in ("global", "channel")],
