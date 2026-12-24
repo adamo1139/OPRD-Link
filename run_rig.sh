@@ -30,7 +30,7 @@ if [[ "$MODE" == fit ]]; then
 else
   [[ -f "$ADAPTER" ]] || { echo "Missing adapter: $ADAPTER"; exit 1; }
 fi
-SG_CONCURRENCY=${SG_CONCURRENCY:-32}
+SG_CONCURRENCY=${SG_CONCURRENCY:-128}
 SG_MEM_FRACTION=${SG_MEM_FRACTION:-0.75}
 SG_CONTEXT_LENGTH=${SG_CONTEXT_LENGTH:-4096}
 for arg in "$@"; do
@@ -109,7 +109,7 @@ if [[ "$MODE" == fit ]]; then
   exit 0
 fi
 CUDA_VISIBLE_DEVICES=1 "$PY" -u "$HERE/teacher_server.py" --teacher "$TEACHER" \
-  --port "$TEACHER_PORT" --link "$ADAPTER" --batch-tokens "${TEACHER_BATCH_TOKENS:-2048}" > "$OUT/teacher.log" 2>&1 &
+  --port "$TEACHER_PORT" --link "$ADAPTER" --batch-tokens "${TEACHER_BATCH_TOKENS:-16384}" > "$OUT/teacher.log" 2>&1 &
 T_PID=$!
 until curl -sf -m 2 "http://127.0.0.1:$TEACHER_PORT/" >/dev/null; do
   kill -0 "$T_PID" || { tail -n 60 "$OUT/teacher.log"; exit 1; }

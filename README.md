@@ -39,6 +39,8 @@ bash run_rig.sh train --steps 3 --global-batch-size 256 --micro-sequences 32 \
   --wandb-project poziomka-oprd-link
 ~~~
 
+Launcher ustawia `SG_CONCURRENCY=128` dla limitu żądań SGLanga i maksymalnego batcha CUDA Graphs. W fazie `train` nauczyciel dostaje `TEACHER_BATCH_TOKENS=16384` tokenów z paddingiem, do 32 sekwencji na forward. Przy braku VRAM na GPU 1 można ustawić `TEACHER_BATCH_TOKENS=8192`. Kalibracja ma oddzielne `--batch-tokens`.
+
 Świeże odpowiedzi generuje SGLang na GPU 0. Nauczyciel na GPU 1 przekazuje przez loopback każdej randze tylko jej cele BF16 i logproby. GPU 2–7 trenują FSDP2, a synchronizacja wag odbywa się przez NCCL. Router Poziomki, głowica, końcowa normalizacja oraz adapter pozostają zamrożone. Eksport HF zawiera BF16 i routery FP32 bez optymalizatora. Monitoruj wolne miejsce, domyślnie rolling co 15 kroków oraz eksport co 90 i na końcu. LINK_OUT ustawia nowy katalog treningu.
 
 Strata jest średnią po tokenach odpowiedzi. Każdy sygnał łączy globalny i lokalny dystans kosinusowy oraz karę za różnicę logarytmów norm (--norm-weight 0.1). --delta-weight 0.5 ustala udział przyrostów. --edge-chunk 4 ogranicza liczbę połączeń jednocześnie w autograd. W razie OOM spróbuj 1 i zmniejsz --micro-tokens. Raportowane eval to estymatory KL oraz długości, Łodyga działa osobno.
