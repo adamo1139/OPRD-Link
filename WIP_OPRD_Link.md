@@ -41,6 +41,8 @@ Ten wynik pozostawia otwarte dwa wyjaśnienia. Uczeń mógł utracić kompetencj
 
 [BERT-EMD](https://aclanthology.org/2020.emnlp-main.242/) wykorzystuje transport optymalny do powiązania wielu warstw nauczyciela i ucznia. W Linku wyznaczamy dwa plany na danych kalibracyjnych i zachowujemy je przez cały trening.
 
+[Optimal Transport Depth Up-Scaling (OT-DUS), §4.2–4.3](https://arxiv.org/pdf/2508.08011#page=4) rozwiązuje problem zgodności współrzędnych wewnątrz transformera. Cao, Wang i Aletras dopasowują neurony odpowiadających sobie modułów sąsiednich bloków na podstawie odległości euklidesowej między wektorami wag. Przy tworzeniu nowego bloku uwzględniają, jak dopasowanie wyjścia jednego modułu zmienia układ wejściowy następnego. Tę zasadę nazywają *Transport Matrix Flow*. W Linku badamy analogiczne pytanie dla aktywacji. Czy niezależnie dopasowane stany i przyrosty wskazują zgodne kierunki zmian w przestrzeni ucznia? Zachowujemy architekturę ucznia i nie łączymy wag modeli.
+
 [Plato’s Key](https://arxiv.org/pdf/2612.33762#page=6) wykazuje funkcjonalny transfer reprezentacji faktów po rotacji i skalowaniu. Przy 256 wymiarach autorzy zachowali medianowo 88,6% skuteczności pełnej transformacji. Badali podmianę aktywacji na pojedynczym tokenie w angielskich zadaniach odtwarzania faktów. Trwały zapis wiedzy w wagach polskiego ucznia pozostaje hipotezą. Stąd oddzielamy **wymiar projekcji** od **rozmiaru kanału**. Kanał o ośmiu współrzędnych wewnątrz przestrzeni 256D nie jest równoważny mostkowi PCA rangi 8.
 
 ## 3. Metoda
@@ -147,6 +149,19 @@ $$
 $$
 
 Proponowany punkt startowy to $\lambda_H=\lambda_D=0.5$. Średnią liczymy po tokenach ze wszystkich procesów treningowych. Gradient przepływa przez stałe projekcje do ucznia. Nauczyciel i parametry adaptera nie otrzymują aktualizacji. Liczba porównań określa koszt obliczeń. Wielokrotne użycie tych samych współrzędnych nie zwiększa liczby niezależnych wymiarów.
+
+### 3.8. Spójność między stanem i przyrostem
+
+Inspirując się OT-DUS, proponujemy diagnostykę na zamrożonych modelach. Dla pary bloków $(i,j)$ oznaczmy przez $F^H_{ij}$ i $F^D_{ij}$ mapy afiniczne z przestrzeni nauczyciela do przestrzeni ucznia. Każda obejmuje centrowanie, PCA, rotację, skalę i powrót przez odpowiednią bazę PCA ucznia z dodaniem jego średniej. Dla tych samych tokenów porównujemy
+
+$$
+u=F^H_{ij}(h^T_j)-F^H_{ij}(h^T_{j-1}),\qquad
+v=F^D_{ij}(h^T_j-h^T_{j-1}).
+$$
+
+Oba końce przyrostu przekształcamy tą samą mapą stanu, aby zmiana bazy między blokami nie udawała zmiany aktywacji. Wektory porównujemy w oryginalnym układzie ucznia, przed podziałem na kanały. Na walidacji raportujemy kosinus i stosunek norm dla par o dużej masie w obu planach. Osobno podajemy masę wspólną planów, czyli sumę minimów ich wag dla każdej pary. Przy niewielkim pokryciu wynik dotyczy tylko wąskiego fragmentu dopasowania.
+
+Rozbieżność może wynikać z różnych podprzestrzeni PCA lub z tego, że baza stanu po bloku słabo opisuje jego wejście. W v0.1 traktujemy pomiar jako propozycję diagnostyczną. Pozostawiamy plany niezależne, bez dodatkowej straty i bez trzeciego planu OT.
 
 ## 4. Modele dense i MoE
 
