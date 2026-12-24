@@ -196,24 +196,11 @@ Pierwsza para testuje tylko dense → MoE. Pozostałe trzy konfiguracje są wyma
 1. **Analiza wag i zebranie aktywacji.** Ustalamy wersje modeli, tokenizera, promptów, ziarna losowe i podział rozmów. W manifeście odnotowujemy wykorzystane macierze wag, miejsca pomiaru aktywacji i niedostępne źródła. Zapisujemy sekwencje i indeksy pozycji potrzebne do odtworzenia kalibracji.
 2. **Kalibracja adaptera Link.** Wyznaczamy oba zestawy baz, rotacji, skal, permutacji i planów OT. Zapisujemy adapter, manifest i raport walidacyjny. Ponowne wczytanie powinno odtwarzać projekcje i stratę na ustalonej próbce. To pierwszy planowany etap implementacji po recenzji.
 3. **Destylacja geometrii.** Startujemy z Run15. Generujemy świeże odpowiedzi i aktualizujemy ucznia przy stałym adapterze. Monitorujemy obie straty, ich gradienty, KL, długości, powtórzenia i routing. Zachowujemy checkpointy do niezależnego pomiaru.
-4. **Odzyskanie jakości wyjścia.** Porównujemy identyczne procedury OPD lub [PowerOPD](https://arxiv.org/abs/2606.17199) dla wszystkich ramion wymagających tej fazy. Jeśli zachowamy składnik geometryczny, użyje tych samych zamrożonych rotacji i permutacji. Czyste OPD działa na wyjściu modelu.
+4. **Odzyskanie jakości wyjścia.** Do odzyskania jakości rozważamy OPD lub [PowerOPD](https://arxiv.org/abs/2606.17199). Jeśli zachowamy składnik geometryczny, użyje tych samych zamrożonych rotacji i permutacji. Czyste OPD działa na wyjściu modelu.
 
 ### 5.2. Porównania i kryterium sukcesu
 
-| Ramię | Punkt startowy | Trening | Rola |
-|---|---|---|---|
-| A | Run15 | Brak | Poziom wyjściowy |
-| B | Run15 | OPD | Efekt samej fazy odzyskiwania |
-| C | Run15 | Bridge + OPD | Porównanie z dotychczasową metodą |
-| D | Run15 | Link + OPD | Badana metoda |
-| E | Run15 | Dłuższe OPD | Łączny budżet GPU równy D |
-| F | Run15 | Kontynuacja pretreningu + OPD | Bezpośredni test skrótu przy dostępie do odpowiedniego korpusu |
-
-W B, C i D ujednolicamy procedurę odzyskiwania, liczbę kroków i rozkład promptów. Do kosztu D wliczamy generowanie danych, kalibrację, nauczyciela, trening i odzyskiwanie jakości. Raportujemy GPU-godziny i czas rzeczywisty. Porównanie D z E mierzy wartość geometrii względem dodatkowego OPD. Dopiero porównanie z F przy tym samym budżecie pozwoli ocenić alternatywę wobec dalszego pretreningu w tych warunkach.
-
-Główną miarą będzie wynik polskiego benchmarku po odzyskiwaniu jakości, przy ustalonym z góry punkcie końcowym. Dodatkowo mierzymy logarytmiczną stratę na niezależnym polskim korpusie, wyniki dziedzinowe i odsetek poprawnych odpowiedzi na pytania, które nauczyciel rozwiązywał, a Run15 konsekwentnie pomijał. Oddzielamy pytania odzyskiwane przez parafrazy lub przykłady od pozostałych. Brak poprawnej odpowiedzi nie dowodzi braku wiedzy w wagach.
-
-Raportujemy różnice sparowane po zadaniach z przedziałami ufności oraz, jeśli budżet pozwoli, rozrzut między niezależnymi treningami. Test końcowy nie służy do wyboru kosztu, checkpointu ani liczby kroków naprawy. Spadek jakości w fazie geometrycznej jest dopuszczalny. Utrata zdolności generowania sensownych trajektorii zagraża dalszemu treningowi on-policy i wymaga osobnego kryterium zatrzymania.
+TBD
 
 ### 5.3. Ablacje i wykonalność
 
