@@ -24,7 +24,10 @@ Nauczyciel przetworzył około 89 razy tyle tokenów co uczeń. Różnice w poje
 
 ### 1.1. Obserwacja poprzedzająca badanie
 
-W naszym wcześniejszym eksperymencie OPRD-Bridge nadzorowaliśmy 15 z 16 bloków ucznia za pomocą 15 z 40 bloków nauczyciela przy randze 8. Po 250 krokach treningowy kosinus wzrósł z ok. 0,914 do 0,952. Wynik polskiego benchmarku spadł z 2,25 do 1,56. Trzy pomiary końcowego checkpointu dały 1,55, 1,60 i 1,52. To powtórzenia ewaluacji jednego treningu. [Dziennik treningu Bridge, dostęp zespołowy](https://forge.coreweave.com/wandb/adamo1139-no/poziomka-oprd-bridge/runs/ypqeduqj).
+W naszym wcześniejszym eksperymencie OPRD-Bridge nadzorowaliśmy 15 z 16 bloków ucznia za pomocą 15 z 40 bloków nauczyciela przy randze 8. Po 250 krokach treningowy kosinus wzrósł z ok. 0,914 do 0,952.
+Do oceny jakości odpowiedzi używamy benchmarku [Łodyga (MT-Bench PL)](https://github.com/adamo1139/lodyga). Obejmuje on 80 dwuturowych rozmów po polsku w ośmiu kategoriach. W każdej rozmowie drugie pytanie nawiązuje do pierwszej odpowiedzi.
+
+Średni wynik z trzech ewaluacji wyniósł 2,25 dla Run15 i 1,56 dla OPRD-Bridge po 250 krokach. Trzy oceny tego samego końcowego checkpointu wyniosły 1,55, 1,60 i 1,52. [Dziennik treningu Bridge, dostęp zespołowy](https://forge.coreweave.com/wandb/adamo1139-no/poziomka-oprd-bridge/runs/ypqeduqj).
 
 Ten wynik pozostawia otwarte dwa wyjaśnienia. Uczeń mógł utracić kompetencje albo utracić zdolność wykorzystania zmienionych reprezentacji przez dotychczasowe warstwy wyjściowe. Aby je rozróżnić, ocenimy modele przed i po identycznej fazie OPD oraz po ponownym dopasowaniu samej głowicy i końcowej normalizacji.
 
