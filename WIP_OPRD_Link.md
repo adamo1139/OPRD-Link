@@ -12,13 +12,14 @@ Głównym kryterium sukcesu jest jakość samodzielnego ucznia po odzyskaniu zdo
 
 Pierwszy eksperyment dotyczy polskich modeli o wspólnym tokenizerze. Wielkości pretreningu są przybliżeniami podanymi przez zespół projektu.
 
-| Cecha | Uczeń, Poziomka Run15 | Nauczyciel, Instruktor Lotnictwa |
+| Cecha | Uczeń, [Poziomka Run15 (krok 5214)](https://huggingface.co/cpral/poziomka_instruct_eksperyment_bieg15_5214) | Nauczyciel, [Instruktor Lotnictwa 7B 2](https://huggingface.co/cpral/instruktor-lotnictwa-7B-2-hf) |
 |---|---:|---:|
 | Architektura | MoE | dense |
 | Parametry ogółem | 4,12 mld | ok. 7 mld |
 | Parametry aktywne na token | ok. 1,15 mld | ok. 7 mld |
 | Bloki | 16 | 40 |
 | Tokeny pretreningu | ok. 90 mld | ok. 8 bln |
+| Rewizja HF | [`239a573`](https://huggingface.co/cpral/poziomka_instruct_eksperyment_bieg15_5214/tree/239a5731407319e01ac6ff66823b459341eef42e) | [`63e8487`](https://huggingface.co/cpral/instruktor-lotnictwa-7B-2-hf/tree/63e8487972cdbc3db3c68b228265acc278872d3d) |
 
 Nauczyciel przetworzył około 89 razy tyle tokenów co uczeń. Różnice w pojemności, danych i architekturze utrudniają przypisanie jego przewagi samemu czasowi treningu. Chcemy sprawdzić, ile z tej przewagi można przenieść do istniejącej architektury ucznia. Po zakończeniu treningu zachowujemy format wag Poziomki. Inferencja nie wymaga adaptera ani nauczyciela.
 
