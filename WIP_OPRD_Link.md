@@ -1,0 +1,209 @@
+# OPRD-Link — gęsta destylacja geometrii reprezentacji między modelami językowymi o różnych architekturach
+
+**Projekt badania · v0.1 · 24 grudnia 2026 · do recenzji przed implementacją**
+
+## Streszczenie
+
+Czy model o krótkim pretreningu może przejąć część kompetencji lepiej wytrenowanego nauczyciela przez odtworzenie geometrii jego obliczeń? Proponujemy OPRD-Link, metodę destylacji na odpowiedziach generowanych przez ucznia. Dwa niezależne plany transportu optymalnego wiążą wszystkie bloki obu modeli. Pierwszy opisuje stany strumienia rezydualnego, drugi zmiany tych stanów. Dla każdej pary bloków wyznaczamy układ współrzędnych za pomocą PCA i ortogonalnego dopasowania Procrustesa. Porównujemy całe wektory oraz grupy współrzędnych wybrane przez permutacje wyuczone podczas kalibracji. Zamrażamy cały adapter przed pierwszą aktualizacją ucznia.
+
+Głównym kryterium sukcesu jest jakość samodzielnego ucznia po odzyskaniu zdolności generowania przy ustalonym budżecie GPU. Dopuszczamy przejściową regresję podczas destylacji geometrii. Przedstawiamy hipotezy i protokół ich sprawdzenia. Wyniki OPRD-Link pozostają do uzyskania.
+
+## 1. Motywacja i pytanie badawcze
+
+Pierwszy eksperyment dotyczy polskich modeli o wspólnym tokenizerze. Wielkości pretreningu są przybliżeniami podanymi przez zespół projektu.
+
+| Cecha | Uczeń, Poziomka Run15 | Nauczyciel, Instruktor Lotnictwa |
+|---|---:|---:|
+| Architektura | MoE | dense |
+| Parametry ogółem | 4,12 mld | ok. 7 mld |
+| Parametry aktywne na token | ok. 1,15 mld | ok. 7 mld |
+| Bloki | 16 | 40 |
+| Tokeny pretreningu | ok. 90 mld | ok. 3 bln |
+
+Nauczyciel przetworzył około 33 razy więcej tokenów. Różnice w pojemności, danych i architekturze utrudniają przypisanie jego przewagi samemu czasowi treningu. Chcemy sprawdzić, ile z tej przewagi można przenieść do istniejącej architektury ucznia. Po zakończeniu treningu zachowujemy format wag Poziomki. Inferencja nie wymaga adaptera ani nauczyciela.
+
+### 1.1. Obserwacja poprzedzająca badanie
+
+W naszym wcześniejszym eksperymencie OPRD-Bridge nadzorowaliśmy 15 z 16 bloków ucznia za pomocą 15 z 40 bloków nauczyciela przy randze 8. Po 250 krokach treningowy kosinus wzrósł z ok. 0,914 do 0,952. Wynik polskiego benchmarku spadł z 2,25 do 1,56. Trzy pomiary końcowego checkpointu dały 1,55, 1,60 i 1,52. To powtórzenia ewaluacji jednego treningu. [Dziennik treningu Bridge, dostęp zespołowy](https://forge.coreweave.com/wandb/adamo1139-no/poziomka-oprd-bridge/runs/ypqeduqj).
+
+Ten wynik pozostawia otwarte dwa wyjaśnienia. Uczeń mógł utracić kompetencje albo utracić zdolność wykorzystania zmienionych reprezentacji przez dotychczasowe warstwy wyjściowe. Aby je rozróżnić, ocenimy modele przed i po identycznej fazie OPD oraz po ponownym dopasowaniu samej głowicy i końcowej normalizacji.
+
+### 1.2. Hipotezy
+
+- **H1.** Przy takim samym całkowitym koszcie Link z późniejszym OPD osiąga wyższą jakość niż samo OPD.
+- **H2.** Nadzór nad zmianami stanów wnosi informację użyteczną ponad nadzór nad samymi stanami.
+- **H3.** Podział szerokiej przestrzeni na lokalnie normalizowane kanały poprawia transfer względem pojedynczego kosinusa i względem losowych podziałów.
+- **H4.** Preferowanie stabilnych połączeń z mierzalną luką po stronie ucznia daje większy przyrost niż wybór par o najwyższym początkowym podobieństwie.
+
+## 2. Związek z wcześniejszymi pracami
+
+[OPRD i OPRD-Bridge](https://arxiv.org/pdf/2606.06021#page=22) dostarczają schematu uczenia na trajektoriach ucznia z zamrożonym interfejsem. Na rysunku 12 dopasowanie mostka osiąga maksimum przy randze 8. Nasza kalibracja dała kosinus walidacyjny 0,920 przy randze 8 oraz 0,842 przy 256. Ta obserwacja dotyczy dopasowania projekcji. Wpływ szerokości na jakość wytrenowanego ucznia wymaga osobnego eksperymentu.
+
+[BERT-EMD](https://aclanthology.org/2020.emnlp-main.242/) wykorzystuje transport optymalny do powiązania wielu warstw nauczyciela i ucznia. W Linku wyznaczamy dwa plany na danych kalibracyjnych i zachowujemy je przez cały trening.
+
+[Plato’s Key](https://arxiv.org/pdf/2612.33762#page=6) wykazuje funkcjonalny transfer reprezentacji faktów po rotacji i skalowaniu. Przy 256 wymiarach autorzy zachowali medianowo 88,6% skuteczności pełnej transformacji. Badali podmianę aktywacji na pojedynczym tokenie w angielskich zadaniach odtwarzania faktów. Trwały zapis wiedzy w wagach polskiego ucznia pozostaje hipotezą. Stąd oddzielamy **wymiar projekcji** od **rozmiaru kanału**. Kanał o ośmiu współrzędnych wewnątrz przestrzeni 256D nie jest równoważny mostkowi PCA rangi 8.
+
+## 3. Metoda
+
+### 3.1. Dwa sygnały na tych samych pozycjach
+
+Oznaczmy przez $h^M_{l,t}$ stan po bloku $l$ modelu $M$ na pozycji $t$, przed końcową normalizacją modelu. $h^M_{0,t}$ jest wejściem pierwszego bloku. Dla każdego bloku zapisujemy
+
+$$
+x^{M,H}_{l,t}=h^M_{l,t},\qquad
+x^{M,D}_{l,t}=h^M_{l,t}-h^M_{l-1,t}.
+$$
+
+Oba modele przetwarzają ten sam ciąg identyfikatorów tokenów. Uczeń generuje nowe odpowiedzi po każdej aktualizacji wag. Strata obejmuje wszystkie rzeczywiste tokeny odpowiedzi bez paddingu i promptu. Różnicę stanów liczymy przed centrowaniem i projekcją. Odjęcie wektorów z różnych lokalnych baz PCA nie dawałoby zmiany w oryginalnym strumieniu.
+
+### 3.2. Kalibracja na zamrożonych modelach
+
+Proponujemy wylosować 4096 promptów z części treningowej i zebrać po jednej odpowiedzi początkowego ucznia. Dzielimy dane według rozmów, zachowując wszystkie warianty jednego promptu w tej samej części. Proponowany podział to 80% do dopasowania i 20% do wyboru połączeń. Zewnętrzny test pozostaje osobny.
+
+Z każdej odpowiedzi pobieramy do 64 pozycji rozłożonych na całej długości. Zachowujemy te same pozycje dla obu modeli i obu sygnałów. Dla krótszych odpowiedzi wykorzystujemy wszystkie dostępne pozycje. Ograniczenie próbkowania dotyczy tylko kalibracji.
+
+Dla każdego sygnału i każdej warstwy szacujemy średnią oraz bazę PCA. Następnie dla każdej z $16\times40=640$ par bloków i obu sygnałów dopasowujemy rotację, skalę i permutacje. Otrzymujemy 1280 kandydatów. Statystyki liczymy partiami. Po ustaleniu baz można akumulować kowariancje krzyżowe w zredukowanej przestrzeni podczas drugiego przejścia po tych samych zapisanych sekwencjach.
+
+### 3.3. Dopasowanie geometrii w pojedynczym połączeniu
+
+Pomijamy indeksy pary i sygnału. Niech $S,T\in\mathbb R^{d\times n}$ zawierają w kolumnach wycentrowane aktywacje po PCA odpowiednio ucznia i nauczyciela. Wyznaczamy
+
+$$
+ST^\top=U\Sigma V^\top,\qquad R=UV^\top,\qquad
+s=\frac{\lVert S\rVert_F}{\lVert T\rVert_F}.
+$$
+
+Dla nowych aktywacji stosujemy zamrożone średnie $\mu$, bazy PCA $P$ o ortonormalnych kolumnach i mapę nauczyciela do układu ucznia
+
+$$
+z_S=P_S^\top(x_S-\mu_S),\qquad
+z_T=sR P_T^\top(x_T-\mu_T).
+$$
+
+Warunek $R^\top R=I$ zachowuje kąty i odległości w wybranej podprzestrzeni przed skalowaniem. PCA może odrzucić informację. Dopuszczamy oba znaki wyznacznika $R$ wynikające z SVD. Nie dodajemy osobnej operacji odbicia, wybielania, swobodnej regresji ani sieci MLP. Jedna dodatnia skala na połączenie wpływa na zgodność norm. Sam kosinus jest na nią niewrażliwy.
+
+### 3.4. Permutacje i kanały
+
+W każdym połączeniu obu sygnałów stosujemy tę samą permutację po obu stronach po rotacji. Przy $d=256$ dzielimy wynik na 32 rozłączne kanały po 8 współrzędnych. Każda z czterech permutacji obejmuje wszystkie współrzędne. Wspólna permutacja zachowuje globalny kosinus. Jej wpływ wynika z doboru sąsiadów wewnątrz osobno normalizowanych kanałów.
+
+Proponujemy wyznaczać podziały wyłącznie na danych dopasowania. Jako miarę zależności kierunków można wykorzystać korelację **kwadratów** aktywacji po dopasowaniu. Zwykła kowariancja współrzędnych PCA ucznia jest z konstrukcji diagonalna. Cztery kryteria do sprawdzenia to grupowanie współaktywnych kierunków, rozdzielanie ich, równoważenie energii kanałów i ograniczanie powtórzeń par współrzędnych z poprzednich podziałów. Dokładny algorytm wyboru wymaga decyzji przed implementacją. Kontrolą będą cztery stałe losowe permutacje przy identycznym koszcie.
+
+### 3.5. Potencjał uczenia i pojemność adaptera
+
+**Najważniejsza decyzja otwarta dotyczy kosztu transportu.** Dobre dopasowanie po kalibracji może oznaczać, że uczeń już odtwarza daną strukturę. Duży błąd może z kolei wynikać z szumu albo niezgodności funkcji bloków. W obu przypadkach oczekiwany zysk może być mały.
+
+Ograniczamy swobodę adaptera przez ortogonalność, jeden współczynnik skali, wspólne permutacje i całkowite zamrożenie. Pozostaje ryzyko, że dobór podprzestrzeni ukryje istotne różnice. Dlatego dla każdej pary raportujemy oddzielnie
+
+- zgodność na danych dopasowania i walidacji oraz różnicę między nimi,
+- udział zachowanej wariancji po obu stronach i stabilność dopasowania w podpróbkach rozmów,
+- nadwyżkę zgodności nad kontrolą z przetasowanymi pozycjami oraz kontrolą opartą na samych embeddingach,
+- błąd po zamrożeniu i normę gradientu straty względem stanu ucznia na próbce walidacyjnej.
+
+Duży gradient informuje, że strata może zmienić ucznia. Użyteczność tej zmiany trzeba zmierzyć osobno.
+
+**Propozycja do recenzji.** Jeżeli mamy poprawne odpowiedzi referencyjne, mierzymy przewagę nauczyciela na wspólnych prefiksach
+
+$$
+A_t=\log p_T(y_t\mid y_{<t},x)-\log p_S(y_t\mid y_{<t},x).
+$$
+
+Dla każdej pary porównujemy lukę geometryczną na pozycjach z dodatnim $A_t$ i na pozycjach kontrolnych dobranych pod względem częstości tokenu i długości kontekstu. Sprawdzamy, czy nadwyżka luki powtarza się w różnych rozmowach. Przewaga na wyjściu jest wspólna dla warstw, więc sama nie identyfikuje odpowiedzialnego bloku. Dla tej analizy potrzebujemy wydzielonej próbki referencyjnej spoza testu. Logarytm prawdopodobieństwa tokenu wylosowanego przez ucznia nie potwierdza jego poprawności.
+
+Wariant kontrolny wykorzysta wyłącznie stabilną zgodność walidacyjną. Wariant badany premiuje dodatkowo powtarzalną lukę przy przewadze nauczyciela wśród wystarczająco zgodnych par. Bez referencji możemy badać zgodność i wielkość luki, lecz nie przypisujemy jej kierunku. Wzór kosztu, wagi i źródło referencji pozostają do ustalenia przed treningiem.
+
+### 3.6. Dwa zamrożone plany transportu
+
+Dla $q\in\{H,D\}$ rozwiązujemy oddzielnie metodą Sinkhorna
+
+$$
+\min_{\Pi^q\geq0}
+\sum_{ij}\Pi^q_{ij}C^q_{ij}
++\varepsilon_q\sum_{ij}\Pi^q_{ij}(\log\Pi^q_{ij}-1),
+\qquad
+\sum_j\Pi^q_{ij}=\frac{1}{L_S},\quad
+\sum_i\Pi^q_{ij}=\frac{1}{L_T}.
+$$
+
+Każdy blok Poziomki otrzymuje 1/16 masy, a każdy blok Instruktora dostarcza 1/40 masy w każdym planie. Przy tych ograniczeniach premia zależna wyłącznie od indeksu ucznia lub wyłącznie od indeksu nauczyciela dodaje stałą do celu. **Premia za możliwość uczenia musi zależeć od pary bloków.** Samo wskazanie słabszej warstwy nie zwiększy jej łącznej masy.
+
+W pierwszej wersji zachowujemy pełne plany. Regularizacja entropijna może rozproszyć masę na wiele powiązań. Raportujemy mapy cieplne, błędy sum brzegowych oraz efektywną liczbę połączeń w każdym wierszu. Nie przycinamy niezależnie wierszy do top-k, ponieważ mogłoby to wykluczyć część nauczyciela. Po kalibracji plany pozostają stałe.
+
+### 3.7. Funkcja straty
+
+Niech $c(a,b)=1-\cos(a,b)$ z zabezpieczeniem numerycznym norm. Dla $K$ permutacji i $G$ kanałów oznaczmy przez $z_{k,g}$ fragment wektora po permutacji $k$. Dla każdego połączenia i tokenu proponujemy
+
+$$
+\ell=c(z_S,z_T)
++\frac{1}{KG}\sum_{k,g}c(z_{S,k,g},z_{T,k,g})
++0.1\left(\log\frac{\lVert z_S\rVert_2+\delta}{\lVert z_T\rVert_2+\delta}\right)^2.
+$$
+
+Współczynnik 0,1 jest wartością startową. Kanały o znikomej energii mogą wzmacniać szum. Przed treningiem mierzymy rozkład ich norm i udział w gradiencie. Dla zbioru pozycji odpowiedzi $\mathcal B$ w całym globalnym batchu
+
+$$
+\mathcal L_{Link}=\frac{1}{|\mathcal B|}
+\sum_{t\in\mathcal B}\sum_{q\in\{H,D\}}
+\lambda_q\sum_{i,j}\Pi^q_{ij}\ell^q_{ijt}.
+$$
+
+Proponowany punkt startowy to $\lambda_H=\lambda_D=0.5$. Średnią liczymy po tokenach ze wszystkich procesów treningowych. Gradient przepływa przez stałe projekcje do ucznia. Nauczyciel i parametry adaptera nie otrzymują aktualizacji. Liczba porównań określa koszt obliczeń. Wielokrotne użycie tych samych współrzędnych nie zwiększa liczby niezależnych wymiarów.
+
+## 4. Modele dense i MoE
+
+Punkty pomiarowe znajdują się na wejściu i wyjściu całego bloku, po agregacji wkładów ekspertów po stronie MoE. Pozwala to stosować tę samą stratę przy różnych liczbach ekspertów, różnych top-k oraz różnych szerokościach warstw.
+
+| Nauczyciel → uczeń | Zasada kalibracji i kontroli pokrycia |
+|---|---|
+| dense → dense | Próbkowanie według rozmowy i pozycji |
+| dense → MoE | Dodatkowo pokrycie ekspertów ucznia |
+| MoE → dense | Dodatkowo pokrycie ekspertów nauczyciela |
+| MoE → MoE | Dwa osobne rozkłady routingu bez parowania numerów ekspertów |
+
+Jeżeli routing jest dostępny, zapisujemy częstość wyboru ekspertów i masę ich bramek. Porównujemy naturalne próbkowanie z ograniczonym zwiększeniem udziału pozycji aktywujących rzadkich ekspertów. Walidacja zachowuje naturalny rozkład. Przy braku dostępu do routingu raportujemy brak tej diagnostyki. Zamrożenie routera Poziomki w pierwszej próbie ułatwi porównanie z Bridge. Nawet przy stałych wagach routera zmiany aktywacji mogą zmienić wybór ekspertów.
+
+Pierwsza para testuje tylko dense → MoE. Pozostałe trzy konfiguracje są wymaganiem projektowym do późniejszej weryfikacji. Wspólny tokenizer ogranicza zakres v0.1 niezależnie od rodzaju bloków.
+
+## 5. Protokół eksperymentalny
+
+### 5.1. Fazy i artefakty
+
+1. **Zebranie aktywacji.** Ustalamy wersje modeli, tokenizera, promptów, ziarna losowe i podział rozmów. Zapisujemy sekwencje i indeksy pozycji potrzebne do odtworzenia kalibracji.
+2. **Kalibracja adaptera Link.** Wyznaczamy oba zestawy baz, rotacji, skal, permutacji i planów OT. Zapisujemy adapter, manifest i raport walidacyjny. Ponowne wczytanie powinno odtwarzać projekcje i stratę na ustalonej próbce. To pierwszy planowany etap implementacji po recenzji.
+3. **Destylacja geometrii.** Startujemy z Run15. Generujemy świeże odpowiedzi i aktualizujemy ucznia przy stałym adapterze. Monitorujemy obie straty, ich gradienty, KL, długości, powtórzenia i routing. Zachowujemy checkpointy do niezależnego pomiaru.
+4. **Odzyskanie jakości wyjścia.** Porównujemy identyczne procedury OPD lub [PowerOPD](https://arxiv.org/abs/2606.17199) dla wszystkich ramion wymagających tej fazy. Jeśli zachowamy składnik geometryczny, użyje tych samych zamrożonych rotacji i permutacji. Czyste OPD działa na wyjściu modelu.
+
+### 5.2. Porównania i kryterium sukcesu
+
+| Ramię | Punkt startowy | Trening | Rola |
+|---|---|---|---|
+| A | Run15 | Brak | Poziom wyjściowy |
+| B | Run15 | OPD | Efekt samej fazy odzyskiwania |
+| C | Run15 | Bridge + OPD | Porównanie z dotychczasową metodą |
+| D | Run15 | Link + OPD | Badana metoda |
+| E | Run15 | Dłuższe OPD | Łączny budżet GPU równy D |
+| F | Run15 | Kontynuacja pretreningu + OPD | Bezpośredni test skrótu przy dostępie do odpowiedniego korpusu |
+
+W B, C i D ujednolicamy procedurę odzyskiwania, liczbę kroków i rozkład promptów. Do kosztu D wliczamy generowanie danych, kalibrację, nauczyciela, trening i odzyskiwanie jakości. Raportujemy GPU-godziny i czas rzeczywisty. Porównanie D z E mierzy wartość geometrii względem dodatkowego OPD. Dopiero porównanie z F przy tym samym budżecie pozwoli ocenić alternatywę wobec dalszego pretreningu w tych warunkach.
+
+Główną miarą będzie wynik polskiego benchmarku po odzyskiwaniu jakości, przy ustalonym z góry punkcie końcowym. Dodatkowo mierzymy logarytmiczną stratę na niezależnym polskim korpusie, wyniki dziedzinowe i odsetek poprawnych odpowiedzi na pytania, które nauczyciel rozwiązywał, a Run15 konsekwentnie pomijał. Oddzielamy pytania odzyskiwane przez parafrazy lub przykłady od pozostałych. Brak poprawnej odpowiedzi nie dowodzi braku wiedzy w wagach.
+
+Raportujemy różnice sparowane po zadaniach z przedziałami ufności oraz, jeśli budżet pozwoli, rozrzut między niezależnymi treningami. Test końcowy nie służy do wyboru kosztu, checkpointu ani liczby kroków naprawy. Spadek jakości w fazie geometrycznej jest dopuszczalny. Utrata zdolności generowania sensownych trajektorii zagraża dalszemu treningowi on-policy i wymaga osobnego kryterium zatrzymania.
+
+### 5.3. Ablacje i wykonalność
+
+W pierwszej kolejności porównamy stałe parowanie głębokości z OT przy tej samej projekcji, same stany z oboma sygnałami oraz losowe permutacje z wyuczonymi. Dalej sprawdzimy koszt uwzględniający lukę, wpływ norm i szerokość projekcji. W każdym porównaniu zmieniamy jeden czynnik. Szersze projekcje 512 i 1024 pozostają opcją po pomiarze kosztu wariantu 256.
+
+Na ośmiu RTX 3090 Ti planujemy zachować jeden proces generacji, jeden nauczyciela i sześć procesów treningowych FSDP. Dla 40 tys. tokenów odpowiedzi, 40 bloków, dwóch sygnałów i 256 współrzędnych same cele nauczyciela w BF16 zajmują ok. 1,53 GiB na krok przed podziałem między procesy. To oszacowanie pomija bufory i autograd. Nauczyciel może wysyłać jedną projekcję PCA na blok i sygnał. Rotacje zależne od pary stosujemy po stronie ucznia. Koszt pełnych planów mierzymy partiami połączeń przed wyborem długości treningu.
+
+## 6. Zakres v0.1 i decyzje do recenzji
+
+| Ustalone | Do zatwierdzenia |
+|---|---|
+| Dwa zamrożone plany OT z pełnym pokryciem | Wzór kosztu, regularizacja i kontrola przewagi nauczyciela |
+| PCA, centrowanie, Procrustes i jedna skala na połączenie | Wymiar 256 oraz tolerancje numeryczne |
+| Wyuczone wspólne permutacje w obu sygnałach | Cztery podziały, kanały po 8 i algorytm ich wyboru |
+| Nadzór globalny i lokalny | Wagi strat, wpływ norm i obsługa słabych kanałów |
+| Obsługa czterech kierunków dense/MoE | Wielkość próbki, korekta częstości ekspertów i źródło referencji |
+| Oddzielna ocena po odzyskaniu jakości | Budżet GPU, wariant OPD i progi zatrzymania |
+
+Poza v0.1 pozostają aktualizacje mapowania w trakcie treningu, wieloskalowe delty, osobne straty attention i MLP, wybielanie, nieliniowe adaptery oraz dobieranie warstw przez eksperymentalne podmiany aktywacji. Pierwszy przegląd powinien rozstrzygnąć, jak odróżnimy użyteczną lukę od niedopasowania, zanim koszt transportu utrwali tę decyzję na cały trening.
