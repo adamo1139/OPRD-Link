@@ -66,15 +66,27 @@ bash "$HERE/with_cuda_libs.sh" "$SGLANG_PY" "$HERE/nccl_runtime.py" \
   --expect-library "$LINK_NCCL_LIBRARY"
 "$PY" "$HERE/preflight.py" --student "$STUDENT" --teacher "$TEACHER" \
   --sglang-python "$SGLANG_PY"
-"$PY" - "$SG_PORT" "$TEACHER_PORT" <<'PY'
-import socket, sys
-for port in sys.argv[1:]:
-    with socket.socket() as s:
-        s.bind(('127.0.0.1', int(port)))
-PY
+"$PY" "$HERE/rig_ports.py" "$MODE" "$SG_PORT" "$TEACHER_PORT"
 mkdir -p "$OUT"
 
-cleanup() { kill ${SG_PID:-} ${T_PID:-} 2>/dev/null || true; }
+SG_PID=
+T_PID=
+cleanup() {
+  local pid deadline=$((SECONDS + 30))
+  for pid in $SG_PID $T_PID; do
+    kill "$pid" 2>/dev/null || true
+  done
+  for pid in $SG_PID $T_PID; do
+    while kill -0 "$pid" 2>/dev/null; do
+      if (( SECONDS >= deadline )); then
+        echo "Serwer PID $pid nadal działa po 30 s. Sprawdź go przed kolejną fazą." >&2
+        return 1
+      fi
+      sleep 0.5
+    done
+    wait "$pid" 2>/dev/null || true
+  done
+}
 trap cleanup EXIT
 
 CUDA_VISIBLE_DEVICES=0 SGLANG_ENABLE_JIT_DEEPGEMM=0 \
