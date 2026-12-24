@@ -4,7 +4,7 @@
 
 ## Streszczenie
 
-Czy model o krótkim pretreningu może przejąć część kompetencji lepiej wytrenowanego nauczyciela przez odtworzenie geometrii jego obliczeń? Proponujemy OPRD-Link, metodę destylacji na odpowiedziach generowanych przez ucznia. Dwa niezależne plany transportu optymalnego wiążą wszystkie bloki obu modeli. Pierwszy opisuje stany strumienia rezydualnego, drugi zmiany tych stanów. Dla każdej pary bloków wyznaczamy układ współrzędnych za pomocą PCA i ortogonalnego dopasowania Procrustesa. Porównujemy całe wektory oraz grupy współrzędnych wybrane przez permutacje wyuczone podczas kalibracji. Zamrażamy cały adapter przed pierwszą aktualizacją ucznia.
+Czy model o krótkim pretreningu może przejąć część kompetencji lepiej wytrenowanego nauczyciela przez odtworzenie geometrii jego obliczeń? Proponujemy OPRD-Link, metodę destylacji na odpowiedziach generowanych przez ucznia. Dwa niezależne plany transportu optymalnego wiążą wszystkie bloki obu modeli. Pierwszy opisuje stany strumienia rezydualnego, drugi zmiany tych stanów. Dla każdej pary bloków wyznaczamy układ współrzędnych za pomocą PCA i ortogonalnego dopasowania Procrustesa. Porównujemy całe wektory oraz grupy współrzędnych wybrane przez permutacje wyuczone na podstawie wag i aktywacji obu modeli, w tym stanów ukrytych i ich przyrostów. Zamrażamy cały adapter przed pierwszą aktualizacją ucznia.
 
 Głównym kryterium sukcesu jest jakość samodzielnego ucznia po odzyskaniu zdolności generowania przy ustalonym budżecie GPU. Dopuszczamy przejściową regresję podczas destylacji geometrii. Przedstawiamy hipotezy i protokół ich sprawdzenia. Wyniki OPRD-Link pozostają do uzyskania.
 
@@ -30,10 +30,9 @@ Ten wynik pozostawia otwarte dwa wyjaśnienia. Uczeń mógł utracić kompetencj
 
 ### 1.2. Hipotezy
 
-- **H1.** Przy takim samym całkowitym koszcie Link z późniejszym OPD osiąga wyższą jakość niż samo OPD.
-- **H2.** Nadzór nad zmianami stanów wnosi informację użyteczną ponad nadzór nad samymi stanami.
-- **H3.** Podział szerokiej przestrzeni na lokalnie normalizowane kanały poprawia transfer względem pojedynczego kosinusa i względem losowych podziałów.
-- **H4.** Preferowanie stabilnych połączeń z mierzalną luką po stronie ucznia daje większy przyrost niż wybór par o najwyższym początkowym podobieństwie.
+- **H1.** OPRD-Bridge można rozwinąć i poprawić jego skuteczność.
+- **H2.** Gęstsza destylacja może przyspieszyć uczenie się modelu.
+- **H3.** Adapter, który wyznacza permutacje na podstawie wag, aktywacji i innych dostępnych sygnałów, może odkryć więcej użytecznych połączeń między nauczycielem a uczniem.
 
 ## 2. Związek z wcześniejszymi pracami
 
@@ -88,7 +87,19 @@ Warunek $R^\top R=I$ zachowuje kąty i odległości w wybranej podprzestrzeni pr
 
 W każdym połączeniu obu sygnałów stosujemy tę samą permutację po obu stronach po rotacji. Przy $d=256$ dzielimy wynik na 32 rozłączne kanały po 8 współrzędnych. Każda z czterech permutacji obejmuje wszystkie współrzędne. Wspólna permutacja zachowuje globalny kosinus. Jej wpływ wynika z doboru sąsiadów wewnątrz osobno normalizowanych kanałów.
 
-Proponujemy wyznaczać podziały wyłącznie na danych dopasowania. Jako miarę zależności kierunków można wykorzystać korelację **kwadratów** aktywacji po dopasowaniu. Zwykła kowariancja współrzędnych PCA ucznia jest z konstrukcji diagonalna. Cztery kryteria do sprawdzenia to grupowanie współaktywnych kierunków, rozdzielanie ich, równoważenie energii kanałów i ograniczanie powtórzeń par współrzędnych z poprzednich podziałów. Dokładny algorytm wyboru wymaga decyzji przed implementacją. Kontrolą będą cztery stałe losowe permutacje przy identycznym koszcie.
+Dla każdej pary bloków wyznaczamy osobne permutacje dla stanów i przyrostów. W obu przypadkach wykorzystujemy wszystkie dostępne źródła, które można powiązać z kierunkami w danej przestrzeni. Poniższa lista pozostaje otwarta.
+
+| Źródło | Informacja przydatna przy grupowaniu współrzędnych |
+|---|---|
+| Wagi obu modeli | Które kierunki odczytują i zapisują te same moduły lub eksperci |
+| Aktywacje wewnętrzne attention i MLP/MoE | Które kierunki współaktywują się z odpowiedzią danego modułu na tych samych tokenach |
+| Stany ukryte | Które kierunki wspólnie przenoszą informację przez kolejne bloki |
+| Przyrosty rezydualne | Które kierunki blok jednocześnie wzmacnia lub osłabia |
+| Routing MoE | Jak zależności między kierunkami zmieniają się wraz z wyborem ekspertów i wagami bramek |
+
+Przykładowo dla modułu zapisującego do strumienia rezydualnego przez macierz $W$ możemy opisać pary kierunków macierzą $B W W^\top B^\top$, gdzie $B$ jest liniową częścią projekcji do wspólnego układu. Dla modułu odczytującego ze strumienia używamy $B W^\top W B^\top$. Obliczamy te statystyki wewnątrz każdego modelu. Dzięki temu możemy zestawiać zależności między kierunkami nawet przy różnych szerokościach MLP i liczbach ekspertów. Wagi modeli pozostają w oryginalnym porządku. Permutacje określają grupy współrzędnych w funkcji straty.
+
+Statystyki aktywacji szacujemy na części przeznaczonej do dopasowania. Jako miarę zależności kierunków można wykorzystać korelację **kwadratów** aktywacji po dopasowaniu. Zwykła kowariancja współrzędnych PCA ucznia jest z konstrukcji diagonalna. Cztery kryteria do sprawdzenia to grupowanie współaktywnych kierunków, rozdzielanie ich, równoważenie energii kanałów i ograniczanie powtórzeń par współrzędnych z poprzednich podziałów. Dokładny algorytm wyboru wymaga decyzji przed implementacją. Kontrolą będą cztery stałe losowe permutacje przy identycznym koszcie.
 
 ### 3.5. Potencjał uczenia i pojemność adaptera
 
@@ -182,7 +193,7 @@ Pierwsza para testuje tylko dense → MoE. Pozostałe trzy konfiguracje są wyma
 
 ### 5.1. Fazy i artefakty
 
-1. **Zebranie aktywacji.** Ustalamy wersje modeli, tokenizera, promptów, ziarna losowe i podział rozmów. Zapisujemy sekwencje i indeksy pozycji potrzebne do odtworzenia kalibracji.
+1. **Analiza wag i zebranie aktywacji.** Ustalamy wersje modeli, tokenizera, promptów, ziarna losowe i podział rozmów. W manifeście odnotowujemy wykorzystane macierze wag, miejsca pomiaru aktywacji i niedostępne źródła. Zapisujemy sekwencje i indeksy pozycji potrzebne do odtworzenia kalibracji.
 2. **Kalibracja adaptera Link.** Wyznaczamy oba zestawy baz, rotacji, skal, permutacji i planów OT. Zapisujemy adapter, manifest i raport walidacyjny. Ponowne wczytanie powinno odtwarzać projekcje i stratę na ustalonej próbce. To pierwszy planowany etap implementacji po recenzji.
 3. **Destylacja geometrii.** Startujemy z Run15. Generujemy świeże odpowiedzi i aktualizujemy ucznia przy stałym adapterze. Monitorujemy obie straty, ich gradienty, KL, długości, powtórzenia i routing. Zachowujemy checkpointy do niezależnego pomiaru.
 4. **Odzyskanie jakości wyjścia.** Porównujemy identyczne procedury OPD lub [PowerOPD](https://arxiv.org/abs/2606.17199) dla wszystkich ramion wymagających tej fazy. Jeśli zachowamy składnik geometryczny, użyje tych samych zamrożonych rotacji i permutacji. Czyste OPD działa na wyjściu modelu.
@@ -206,6 +217,8 @@ Raportujemy różnice sparowane po zadaniach z przedziałami ufności oraz, jeś
 
 ### 5.3. Ablacje i wykonalność
 
+Dla H2 mierzymy czas i GPU-godziny do osiągnięcia ustalonego wcześniej poziomu jakości na walidacji. Dla H3 porównamy permutacje wyznaczone z samych aktywacji, z samych wag i ze wszystkich dostępnych źródeł przy tych samych bazach, rotacjach i planach OT. Liczba niezerowych elementów planu nie mierzy użyteczności połączeń. Dla wybranych par sprawdzimy, czy pominięcie ich wkładu w stratę pogarsza wynik walidacyjny po takim samym budżecie treningu.
+
 W pierwszej kolejności porównamy stałe parowanie głębokości z OT przy tej samej projekcji, same stany z oboma sygnałami oraz losowe permutacje z wyuczonymi. Dalej sprawdzimy koszt uwzględniający lukę, wpływ norm i szerokość projekcji. W każdym porównaniu zmieniamy jeden czynnik. Szersze projekcje 512 i 1024 pozostają opcją po pomiarze kosztu wariantu 256.
 
 Na ośmiu RTX 3090 Ti planujemy zachować jeden proces generacji, jeden nauczyciela i sześć procesów treningowych FSDP. Dla 40 tys. tokenów odpowiedzi, 40 bloków, dwóch sygnałów i 256 współrzędnych same cele nauczyciela w BF16 zajmują ok. 1,53 GiB na krok przed podziałem między procesy. To oszacowanie pomija bufory i autograd. Nauczyciel może wysyłać jedną projekcję PCA na blok i sygnał. Rotacje zależne od pary stosujemy po stronie ucznia. Koszt pełnych planów mierzymy partiami połączeń przed wyborem długości treningu.
@@ -216,7 +229,7 @@ Na ośmiu RTX 3090 Ti planujemy zachować jeden proces generacji, jeden nauczyci
 |---|---|
 | Dwa zamrożone plany OT z pełnym pokryciem | Wzór kosztu, regularizacja i kontrola przewagi nauczyciela |
 | PCA, centrowanie, Procrustes i jedna skala na połączenie | Wymiar 256 oraz tolerancje numeryczne |
-| Wyuczone wspólne permutacje w obu sygnałach | Cztery podziały, kanały po 8 i algorytm ich wyboru |
+| Permutacje z wag, aktywacji i innych dostępnych sygnałów | Łączenie źródeł, cztery podziały i kanały po 8 |
 | Nadzór globalny i lokalny | Wagi strat, wpływ norm i obsługa słabych kanałów |
 | Obsługa czterech kierunków dense/MoE | Wielkość próbki, korekta częstości ekspertów i źródło referencji |
 | Oddzielna ocena po odzyskaniu jakości | Budżet GPU, wariant OPD i progi zatrzymania |
