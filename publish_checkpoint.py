@@ -109,7 +109,25 @@ K1 and K3 estimate reverse KL from student to teacher per token. These metrics m
     )
 
 
-def verify(folder):
+def reference_shapes(student):
+    shapes = {}
+    for shard in student.glob("*.safetensors"):
+        with safe_open(shard, framework="pt", device="cpu") as source:
+            for key in source.keys():
+                if key in shapes:
+                    raise ValueError(f"Duplicate student key: {key}")
+                shapes[key] = source.get_slice(key).get_shape()
+    if not shapes:
+        raise FileNotFoundError(f"No original student weights in {student}")
+    index = student / "model.safetensors.index.json"
+    if index.exists() and set(json.loads(index.read_text())["weight_map"]) != set(
+        shapes
+    ):
+        raise ValueError("Student shards disagree with original index")
+    return shapes
+
+
+def verify(folder, student):
     for name in (*FILES, "checkpoint_complete"):
         if not (folder / name).is_file():
             raise FileNotFoundError(folder / name)
@@ -117,11 +135,21 @@ def verify(folder):
         folder / "model.safetensors", framework="pt", device="cpu"
     ) as weights:
         keys = set(weights.keys())
-        required = {"model.embed_tokens.weight", "model.norm.weight", "lm_head.weight"}
-        if not required <= keys or not any(".mlp.gate." in k for k in keys):
-            raise ValueError("Missing core weights or routers")
-        for key in keys:
+        expected = reference_shapes(student)
+        missing = sorted(expected.keys() - keys)
+        extra = sorted(keys - expected.keys())
+        if missing or extra:
+            raise ValueError(
+                f"Missing ({len(missing)}): {missing[:8]}, unexpected ({len(extra)}): {extra[:8]}"
+            )
+        if not any(".mlp.gate.weight" in key for key in keys):
+            raise ValueError("No Bailing router weights")
+        for key in sorted(keys):
             t = weights.get_tensor(key)
+            if list(t.shape) != expected[key]:
+                raise ValueError(
+                    f"{key}: expected {expected[key]}, got {list(t.shape)}"
+                )
             dtype = torch.float32 if ".mlp.gate." in key else torch.bfloat16
             if t.dtype != dtype or not torch.isfinite(t).all():
                 raise ValueError(f"Unexpected dtype or nonfinite values in {key}")
@@ -135,9 +163,10 @@ def main():
     args = parser.parse_args()
     card = summary(args.run)
     print(card, flush=True)
-    steps = json.loads((args.run / "args.json").read_text())["steps"]
+    settings = json.loads((args.run / "args.json").read_text())
+    steps = settings["steps"]
     folder = args.run / f"step_{steps:05d}"
-    verify(folder)
+    verify(folder, Path(settings["student"]))
     digest = file_hash(folder / "model.safetensors")
     print("Checkpoint OK", digest, flush=True)
     if not args.publish:
