@@ -18,9 +18,9 @@ Pierwszy eksperyment dotyczy polskich modeli o wspólnym tokenizerze. Wielkości
 | Parametry ogółem | 4,12 mld | ok. 7 mld |
 | Parametry aktywne na token | ok. 1,15 mld | ok. 7 mld |
 | Bloki | 16 | 40 |
-| Tokeny pretreningu | ok. 90 mld | ok. 3 bln |
+| Tokeny pretreningu | ok. 90 mld | ok. 8 bln |
 
-Nauczyciel przetworzył około 33 razy więcej tokenów. Różnice w pojemności, danych i architekturze utrudniają przypisanie jego przewagi samemu czasowi treningu. Chcemy sprawdzić, ile z tej przewagi można przenieść do istniejącej architektury ucznia. Po zakończeniu treningu zachowujemy format wag Poziomki. Inferencja nie wymaga adaptera ani nauczyciela.
+Nauczyciel przetworzył około 89 razy tyle tokenów co uczeń. Różnice w pojemności, danych i architekturze utrudniają przypisanie jego przewagi samemu czasowi treningu. Chcemy sprawdzić, ile z tej przewagi można przenieść do istniejącej architektury ucznia. Po zakończeniu treningu zachowujemy format wag Poziomki. Inferencja nie wymaga adaptera ani nauczyciela.
 
 ### 1.1. Obserwacja poprzedzająca badanie
 
