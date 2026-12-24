@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv*/
+runs/
+wandb/
+models/
+data/
+.env
+env.sh
+*.safetensors
+*.pt
+*.jsonl
+*.log
+.ruff_cache/
+.pytest_cache/

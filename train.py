@@ -1,0 +1,587 @@
+#!/usr/bin/env python3
+"""OPRD-Link training on fresh SGLang responses."""
+
+import argparse
+import json
+import os
+import random
+import shutil
+import time
+import urllib.request
+from datetime import timedelta
+from pathlib import Path
+
+import common  # noqa: F401  (USE_TF=0)
+import numpy as np
+import torch
+import torch.distributed as dist
+
+from common import read_jsonl, render_prompt_ids
+from moe_fast import moe_blocks, patch_model
+from teacher_server import request
+from training_utils import prune_checkpoints, resolve_batch_size, lr_multiplier, publish_rolling_checkpoint
+from weight_sync import ServingSync, sync_model, checkpoint_tensor, hf_views
+from wandb_charts import TrainingCharts
+from geometry import load_link, identity
+from batch_runtime import run_batch
+
+
+def post(url, payload, timeout=3600):
+    req = urllib.request.Request(url, json.dumps(payload).encode(), {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)
+
+
+def log0(*a):
+    if dist.get_rank() == 0:
+        print(*a, flush=True)
+
+
+# ---------------------------------------------------------------- rollouty i nauczyciel (rank 0)
+
+
+class Rollouts:
+    def __init__(self, args, tok):
+        self.args, self.tok = args, tok
+        self.generate_seconds = self.teacher_seconds = 0.0
+        self.im_end = tok.convert_tokens_to_ids("<|im_end|>")
+        self.prompts = [r for r in read_jsonl(args.prompts) if r.get("split", "train") == "train"]
+        self.eval_prompts = [
+            r for r in read_jsonl(args.eval_prompts or args.prompts) if r.get("split") == "val"
+        ]
+        # Zachowujemy pelna historie; odrzucamy za dlugie prompty zamiast ucinać rozmowe.
+        budget = args.max_seq_len - args.max_new_tokens
+        for name in ("prompts", "eval_prompts"):
+            rows = getattr(self, name)
+            kept = [p for p in rows if len(render_prompt_ids(tok, p["messages"], False)) <= budget]
+            print(
+                f"{name}: {len(kept)}/{len(rows)} miesci sie w limicie {budget} tokenow promptu", flush=True
+            )
+            setattr(self, name, kept)
+        if not self.prompts or (args.eval_n and not self.eval_prompts):
+            raise ValueError("Brak promptow train/val po zastosowaniu limitu dlugosci")
+        self.rng = random.Random(args.seed)
+        self.order, self.pos = [], 0
+
+    def _next_prompts(self, n):
+        out = []
+        while len(out) < n:
+            if self.pos >= len(self.order):
+                self.order = list(range(len(self.prompts)))
+                self.rng.shuffle(self.order)
+                self.pos = 0
+            out.append(self.prompts[self.order[self.pos]])
+            self.pos += 1
+        return out
+
+    def generate(self, prompts, seed=None):
+        a = self.args
+        ids = [render_prompt_ids(self.tok, p["messages"], False) for p in prompts for _ in range(a.samples)]
+        started = time.monotonic()
+        print(f"ROLLOUT start: {len(ids)} odpowiedzi -> SGLang", flush=True)
+        sp = {
+            "temperature": a.temperature,
+            "top_p": 1.0,
+            "max_new_tokens": a.max_new_tokens,
+            "stop_token_ids": [self.im_end],
+        }
+        if seed is not None:
+            sp["sampling_seed"] = seed
+        res = post(
+            a.sglang + "/generate", {"input_ids": ids, "sampling_params": sp, "return_logprob": True}
+        )
+        if len(res) != len(ids):
+            raise ValueError("SGLang zwrocil niepelna liczbe odpowiedzi")
+        seqs = []
+        for prompt_ids, r in zip(ids, res):
+            lp = r["meta_info"]["output_token_logprobs"]  # [(logprob, token_id, tekst)]
+            out_ids = [t[1] for t in lp]
+            if not out_ids:
+                raise ValueError("Pusta odpowiedz SGLanga zmniejszylaby globalny batch; przerywam krok")
+            seqs.append(
+                {
+                    "ids": prompt_ids + out_ids,
+                    "start": len(prompt_ids),
+                    "s_logp": [t[0] for t in lp],
+                    "finish": (r["meta_info"].get("finish_reason") or {}).get("type"),
+                }
+            )
+        if not seqs:
+            raise ValueError("SGLang nie wygenerowal zadnych tokenow odpowiedzi")
+        if any(len(s["ids"]) > a.max_seq_len for s in seqs):
+            raise ValueError("SGLang przekroczyl limit dlugosci sekwencji")
+        self.generate_seconds = time.monotonic() - started
+        print(f"ROLLOUT done: {len(seqs)} odpowiedzi, {self.generate_seconds:.1f}s", flush=True)
+        return seqs
+
+    def batch(self):
+        return self.generate(self._next_prompts(self.args.prompts_per_step))
+
+
+def kl_stats(seqs):
+    """Reverse KL(uczen || nauczyciel) z logprobow wylosowanych tokenow (rollouty z t=1)."""
+    parts = [np.asarray(s["s_logp"]) - np.asarray(s["t_logp"]) for s in seqs if s.get("s_logp")]
+    if not parts:
+        return {}
+    d = np.concatenate(parts)
+    return {
+        "kl_k1": float(d.mean()),
+        "kl_k3": float((np.exp(-d) - 1 + d).mean()),
+        "kl_seq": float(d.sum() / len(seqs)),
+    }
+
+
+# ---------------------------------------------------------------- model
+
+
+def build_model(args, device):
+    from torch.distributed.fsdp import MixedPrecisionPolicy, fully_shard
+    from transformers import AutoModelForCausalLM
+
+    model = AutoModelForCausalLM.from_pretrained(
+        args.student, dtype=torch.bfloat16, attn_implementation=args.attn, trust_remote_code=True
+    ).to(device)
+    patch_model(model, chunk_tokens=args.moe_chunk_tokens)
+    if args.grad_ckpt:
+        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    for name, parameter in model.named_parameters():
+        parameter.requires_grad_(
+            not (name.startswith(("lm_head", "model.norm.")) or ".mlp.gate.weight" in name)
+        )
+    # Keep training mode for activation checkpointing, but disable dropout so
+    # training representations and rollout policy do not differ due to dropout.
+    for module in model.modules():
+        if isinstance(module, torch.nn.Dropout):
+            module.p = 0.0
+        for attr in ("attention_dropout", "hidden_dropout", "dropout"):
+            if isinstance(getattr(module, attr, None), float):
+                setattr(module, attr, 0.0)
+    mp = MixedPrecisionPolicy(param_dtype=torch.bfloat16, reduce_dtype=torch.float32)
+
+    # FP32 masters with BF16 forward / FP32 reduce. Frozen head is outside
+    # decoder FSDP and is used only by the separate rollout server.
+    def trainable(m):
+        return any(p.requires_grad for p in m.parameters())
+
+    for layer in model.model.layers:
+        if trainable(layer):
+            layer.float()
+        fully_shard(layer, mp_policy=mp, reshard_after_forward=True)
+        # Bound transient all-gather buffers on 24 GiB cards.
+        layer.set_modules_to_forward_prefetch([])
+        layer.set_modules_to_backward_prefetch([])
+    if trainable(model.get_input_embeddings()):  # w Bailingu: model.word_embeddings
+        model.get_input_embeddings().float()
+
+    fully_shard(model.model, mp_policy=mp, reshard_after_forward=True)
+    model.model.set_modules_to_forward_prefetch([])
+    model.model.set_modules_to_backward_prefetch([])
+    return model
+
+
+def export_hf(model, out_dir, src_dir):
+    """Pelne wagi (wszystkie rangi wolaja) -> rank 0 zapisuje katalog HF ladowalny przez SGLang/HF."""
+    from safetensors.torch import save_file
+
+    sd = {}
+    for name, tensor in model.state_dict().items():
+        full = checkpoint_tensor(name, tensor)
+        if dist.get_rank() == 0:
+            sd.update({key: value.contiguous() for key, value in hf_views(name, full.cpu())})
+        del full
+    if dist.get_rank() != 0:
+        return
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for f in Path(src_dir).iterdir():  # config, tokenizer, remote code - bez wag i indeksu
+        if f.is_file() and (
+            f.suffix in (".json", ".py", ".jinja", ".model", ".txt")
+            and f.name not in ("args.json", "training_summary.json")
+            and not f.name.endswith(".safetensors.index.json")
+        ):
+            shutil.copy2(f, out_dir / f.name)
+    tmp = out_dir / "model.safetensors.tmp"
+    save_file(sd, str(tmp), metadata={"format": "pt"})
+    os.replace(tmp, out_dir / "model.safetensors")
+
+
+# ---------------------------------------------------------------- petla
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--student", required=True)
+    p.add_argument("--link", required=True)
+    p.add_argument("--edge-chunk", type=int, default=4)
+    p.add_argument("--norm-weight", type=float, default=0.1)
+    p.add_argument("--delta-weight", type=float, default=0.5)
+    p.add_argument("--prompts", required=True, help="JSONL z prompts.py (split=train).")
+    p.add_argument("--eval-prompts", help="JSONL z promptami val (domyslnie split=val z --prompts).")
+    p.add_argument("--out", required=True)
+    p.add_argument("--sglang", default="http://127.0.0.1:30000")
+    p.add_argument("--teacher", default="http://127.0.0.1:30100")
+    p.add_argument("--sync-bucket-mb", type=int, default=64)
+    p.add_argument("--sync-port", type=int, default=0, help="Port grupy aktualizacji; 0 = wolny port.")
+    p.add_argument("--steps", type=int, default=90)
+    p.add_argument("--global-batch-size", type=int, help="Liczba odpowiedzi na krok; domyslnie 256.")
+    p.add_argument(
+        "--prompts-per-step",
+        type=int,
+        help="Alternatywnie: liczba promptow przed pomnozeniem przez samples.",
+    )
+    p.add_argument("--samples", type=int, default=1)
+    p.add_argument("--temperature", type=float, default=1.0)
+    p.add_argument("--max-new-tokens", type=int, default=256)
+    p.add_argument("--max-seq-len", type=int, default=2048, help="Twardy limit prompt + odpowiedz.")
+    p.add_argument("--lr", type=float, default=1e-5)
+    p.add_argument("--warmup", type=float, default=0.03)
+    p.add_argument(
+        "--lr-schedule",
+        choices=["constant", "cosine"],
+        default="constant",
+        help="Po warmup: staly LR (domyslnie) lub cosine decay.",
+    )
+    p.add_argument("--weight-decay", type=float, default=0.0)
+    p.add_argument("--grad-clip", type=float, default=1.0)
+    p.add_argument(
+        "--micro-tokens",
+        type=int,
+        default=65536,
+        help="Tokeny (z paddingiem) na mikrobatch; wejscie ekspertow to x32 tyle wierszy.",
+    )
+    p.add_argument(
+        "--micro-sequences",
+        type=int,
+        default=32,
+        help="Maks. sekwencji na forward; reszta przez akumulacje.",
+    )
+    p.add_argument(
+        "--moe-chunk-tokens",
+        type=int,
+        default=256,
+        help="Limit tokenow w pojedynczym grouped GEMM; 0 = bez podzialu.",
+    )
+    p.add_argument(
+        "--grad-ckpt",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Gradient checkpointing warstw (domyslnie wlaczony).",
+    )
+    p.add_argument("--attn", default="sdpa")
+    p.add_argument("--eval-every", type=int, default=15)
+    p.add_argument("--eval-n", type=int, default=200)
+    p.add_argument("--save-every", type=int, default=90, help="Stale eksporty HF; dodatkowo ostatni krok.")
+    p.add_argument(
+        "--rolling-save-every", type=int, default=15, help="Zastepowany checkpoint samych wag; 0 = wylacz."
+    )
+    p.add_argument(
+        "--keep-checkpoints", type=int, default=0, help="Retencja stalych eksportow HF; 0 = wszystkie."
+    )
+    p.add_argument("--control-timeout-minutes", type=int, default=120)
+    p.add_argument("--wandb-project", help="Wlacza logowanie metryk do W&B.")
+    p.add_argument("--wandb-entity")
+    p.add_argument("--wandb-name")
+    p.add_argument("--wandb-mode", choices=["online", "offline", "disabled"], default="online")
+    p.add_argument("--seed", type=int, default=0)
+    args = p.parse_args()
+    if args.edge_chunk < 1 or not 0 <= args.delta_weight <= 1 or not 0 <= args.norm_weight < np.inf:
+        p.error("Invalid chunk or Link loss weights")
+    try:
+        args.prompts_per_step, args.global_batch_size = resolve_batch_size(
+            args.global_batch_size, args.prompts_per_step, args.samples
+        )
+    except ValueError as exc:
+        p.error(str(exc))
+    if not 0 < args.max_new_tokens < args.max_seq_len <= args.micro_tokens:
+        p.error("Wymagane: 0 < max-new-tokens < max-seq-len <= micro-tokens")
+    if (
+        min(
+            args.steps,
+            args.prompts_per_step,
+            args.samples,
+            args.eval_every,
+            args.save_every,
+            args.control_timeout_minutes,
+            args.micro_sequences,
+            args.sync_bucket_mb,
+        )
+        < 1
+        or min(args.eval_n, args.keep_checkpoints, args.moe_chunk_tokens, args.rolling_save_every) < 0
+    ):
+        p.error("Nieprawidlowe liczby krokow, promptow lub checkpointow")
+    if not 0 <= args.warmup < 1:
+        p.error("warmup musi byc w przedziale [0, 1)")
+    if args.temperature != 1.0:
+        p.error("Estymatory KL wymagaja rolloutow z --temperature 1.0")
+
+    device = torch.device("cuda", int(os.environ.get("LOCAL_RANK", 0)))
+    torch.cuda.set_device(device)
+    # Do NOT bind device_id: c10d would then split this communicator when rank 0
+    # creates the independent serving group, waiting forever for the other ranks.
+    # set_device above and the immediate tensor collective still verify NCCL early.
+    dist.init_process_group("nccl")
+    rank, world = dist.get_rank(), dist.get_world_size()
+    probe = torch.ones(1, device=device)
+    dist.all_reduce(probe)
+    if probe.item() != world:
+        raise RuntimeError("Niepoprawny wynik poczatkowej kontroli NCCL")
+    # Dlugie rollouty i ewaluacja czekaja na CPU, bez wiszacych kolektywow NCCL.
+    control = dist.new_group(backend="gloo", timeout=timedelta(minutes=args.control_timeout_minutes))
+
+    def rank0_call(fn):
+        result = [None]
+        if rank == 0:
+            try:
+                result[0] = (True, fn())
+            except Exception as exc:
+                result[0] = (False, f"{type(exc).__name__}: {exc}")
+        dist.broadcast_object_list(result, src=0, group=control)
+        ok, value = result[0]
+        if not ok:
+            raise RuntimeError(value)
+        return value
+
+    if args.global_batch_size < world:
+        p.error("Global batch must cover each training rank")
+    link = load_link(args.link, "student", device)
+
+    def verify():
+        data = torch.load(args.link, map_location="cpu", weights_only=True)
+        if data["identity"]["student"] != identity(args.student):
+            raise ValueError("Adapter belongs to a different student")
+        return link["digest"]
+
+    args.link_digest = rank0_call(verify)
+    if args.link_digest != link["digest"]:
+        raise RuntimeError("Adapter mismatch between ranks")
+    torch.manual_seed(args.seed)
+    out = Path(args.out)
+
+    def prepare_output():
+        out.mkdir(parents=True, exist_ok=True)
+        if (out / "args.json").exists() or (out / "metrics.jsonl").exists():
+            raise ValueError(f"Katalog {out} zawiera poprzedni trening; wybierz nowy --out (brak resume)")
+        (out / "args.json").write_text(json.dumps(vars(args), indent=2))
+
+    rank0_call(prepare_output)
+
+    from transformers import AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(args.student)
+    model = build_model(args, device)
+    params = [p for p in model.parameters() if p.requires_grad]
+    n_train = sum(p.numel() for p in params)  # DTensor: numel globalny
+    log0(f"world {world}, trainable parameters {n_train / 1e9:.2f}B")
+    log0(f"OPRD-Link {args.link_digest}, frozen router, final norm and head")
+    log0(
+        f"global batch {args.global_batch_size} odpowiedzi = {args.prompts_per_step} promptow x {args.samples}; "
+        f"{world} rang treningu, micro-sequences={args.micro_sequences}, akumulacja gradientow"
+    )
+    opt = torch.optim.AdamW(
+        params, lr=args.lr, betas=(0.9, 0.999), weight_decay=args.weight_decay, foreach=False
+    )
+    warm = int(args.warmup * args.steps)
+    sched = torch.optim.lr_scheduler.LambdaLR(
+        opt, lambda s: lr_multiplier(s, warm, args.steps, args.lr_schedule)
+    )
+
+    # obciazenie ekspertow: histogram wyborow routera na warstwe
+    load = {}
+
+    def gate_hook(name):
+        def hook(_m, _i, o):
+            load[name] = load.get(name, 0) + torch.bincount(o[0].reshape(-1), minlength=_m.num_experts)
+
+        return hook
+
+    for name, block in moe_blocks(model):
+        block.gate.register_forward_hook(gate_hook(name))
+
+    ro = None
+
+    def setup_rollouts():
+        nonlocal ro
+        ro = Rollouts(args, tok)
+
+    rank0_call(setup_rollouts)
+    sender = None
+
+    def setup_sync():
+        nonlocal sender
+        sender = ServingSync(args.sglang, args.sync_bucket_mb, args.sync_port)
+
+    rank0_call(setup_sync)
+    log0("SYNC PROBE start: unchanged model.norm.weight -> SGLang (NCCL)")
+    sync_model(model, sender, rank0_call, names=["model.norm.weight"])
+    log0("SYNC PROBE OK")
+    metrics_f = open(out / "metrics.jsonl", "a") if rank == 0 else None
+    wb = None
+    charts = TrainingCharts([])
+
+    def setup_wandb():
+        nonlocal wb
+        if args.wandb_project:
+            import wandb
+
+            wb = wandb.init(
+                project=args.wandb_project,
+                entity=args.wandb_entity,
+                name=args.wandb_name or out.name,
+                config=vars(args),
+                dir=str(out),
+                mode=args.wandb_mode,
+            )
+            wb.define_metric("optimizer_step")
+            wb.define_metric("train/*", step_metric="optimizer_step")
+            wb.define_metric("eval/*", step_metric="optimizer_step")
+            wb.define_metric("charts/*", step_metric="optimizer_step")
+
+    rank0_call(setup_wandb)
+
+    def record(m):
+        metrics_f.write(json.dumps(m) + "\n")
+        metrics_f.flush()
+        if wb is not None:
+            values = charts.update(m)
+            if (
+                m.get("eval")
+                or m["step"] == 1
+                or m["step"] % args.eval_every == 0
+                or m["step"] == args.steps
+            ):
+                import wandb
+
+                values.update(charts.plots(wandb.plot))
+            wb.log(values)
+
+    def evaluate(step):
+        if not args.eval_n:
+            return
+        seqs = rank0_call(
+            lambda: request(
+                args.teacher,
+                ro.generate(ro.eval_prompts[: args.eval_n], seed=12345),
+                link["digest"],
+                targets=False,
+            )
+        )
+        if rank == 0:
+            m = {
+                "step": step,
+                "eval": True,
+                **kl_stats(seqs),
+                "len": float(np.mean([len(s["ids"]) - s["start"] for s in seqs])),
+                "truncated": float(np.mean([s["finish"] == "length" for s in seqs])),
+            }
+            print("EVAL", json.dumps(m), flush=True)
+            record(m)
+
+    evaluate(0)
+    for step in range(1, args.steps + 1):
+        torch.cuda.reset_peak_memory_stats(device)
+        alloc_retries_start = torch.cuda.memory_stats(device).get("num_alloc_retries", 0)
+        t0 = time.time()
+        log0(f"STEP {step}/{args.steps}: rollout + teacher, global batch={args.global_batch_size}")
+        seqs = rank0_call(lambda: ro.batch())
+        log0(f"STEP {step}: batch odebrany przez rangi; przygotowanie FSDP")
+        t_roll = time.time() - t0
+        if len(seqs) != args.global_batch_size:
+            raise ValueError("Incomplete training batch")
+        n_tok = sum(len(s["ids"]) - s["start"] for s in seqs)
+        load.clear()
+
+        def progress(k, count):
+            if rank == 0 and (k == 1 or k == count):
+                torch.cuda.synchronize(device)
+                log0(f"STEP {step}: TRAIN microbatch {k}/{count}, elapsed={time.time() - t0:.1f}s")
+
+        stats = run_batch(model, seqs, link, args, device, progress, control)
+        t_roll += stats.pop("teacher_seconds")
+        log0(f"STEP {step}: OPTIMIZER start")
+        grad_norm = torch.nn.utils.clip_grad_norm_(params, args.grad_clip, error_if_nonfinite=True)
+        used_lr = opt.param_groups[0]["lr"]
+        opt.step()
+        sched.step()
+        opt.zero_grad(set_to_none=True)
+        expert = None
+        if load:
+            expert = torch.stack([v for _, v in sorted(load.items())]).float()
+            dist.all_reduce(expert)
+        torch.cuda.synchronize(device)
+        t_train = time.time() - t0 - t_roll
+
+        t1 = time.time()
+        log0(f"STEP {step}: SYNC start (NCCL)")
+        sync_metrics = sync_model(model, sender, rank0_call)
+        log0(f"STEP {step}: SYNC done")
+        t_sync = time.time() - t1
+        memory = torch.tensor(
+            [
+                torch.cuda.max_memory_allocated(device),
+                torch.cuda.max_memory_reserved(device),
+                torch.cuda.memory_stats(device).get("num_alloc_retries", 0) - alloc_retries_start,
+            ],
+            device=device,
+            dtype=torch.float64,
+        )
+        dist.all_reduce(memory, op=dist.ReduceOp.MAX)
+
+        if rank == 0:
+            m = {
+                "step": step,
+                **stats,
+                "grad_norm": float(grad_norm),
+                "lr": used_lr,
+                "tokens": n_tok,
+                **kl_stats(seqs),
+                "len": n_tok / len(seqs),
+                "truncated": float(np.mean([s.get("finish") == "length" for s in seqs])),
+                "t_rollout": round(t_roll, 1),
+                "t_train": round(t_train, 1),
+                "t_sync": round(t_sync, 1),
+            }
+            if expert is not None:
+                share = expert / expert.sum(1, keepdim=True)
+                m.update(
+                    expert_max_share=float(share.max(1).values.mean() * share.shape[1]),
+                    experts_unused=float((expert == 0).float().sum(1).mean()),
+                )
+            m.update(sync_metrics)
+            m.update(t_generate=ro.generate_seconds, t_teacher=t_roll - ro.generate_seconds)
+            m.update(
+                {
+                    "sequences": len(seqs),
+                    "microbatches_per_rank": stats["microbatches_per_rank"],
+                    "peak_allocated_gib": float(memory[0] / 1024**3),
+                    "peak_reserved_gib": float(memory[1] / 1024**3),
+                }
+            )
+            m["alloc_retries_max"] = int(memory[2])
+            print(json.dumps(m), flush=True)
+            record(m)
+        if step % args.eval_every == 0 or step == args.steps:
+            evaluate(step)
+        if args.rolling_save_every and step % args.rolling_save_every == 0:
+            rolling = out / "rolling"
+            export_hf(model, rolling / f".step_{step:05d}.tmp", args.student)
+            rank0_call(lambda: publish_rolling_checkpoint(rolling, step))
+            log0(f"rolling checkpoint {rolling / 'latest'} (step {step}, weights only)")
+        if step % args.save_every == 0 or step == args.steps:
+            export_hf(model, out / f"step_{step:05d}", args.student)
+
+            def finish_checkpoint():
+                (out / f"step_{step:05d}" / "checkpoint_complete").touch()
+                prune_checkpoints(out, args.keep_checkpoints)
+
+            rank0_call(finish_checkpoint)
+            log0(f"checkpoint {out / f'step_{step:05d}'}")
+    rank0_call(sender.close if sender is not None else lambda: None)
+    if rank == 0:
+        metrics_f.close()
+        if wb is not None:
+            wb.finish()
+    dist.destroy_process_group()
+
+
+if __name__ == "__main__":
+    main()

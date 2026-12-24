@@ -1,0 +1,103 @@
+"""Loopback HTTP. Binary BF16 targets per local batch, KL-only evaluation."""
+
+import argparse
+import json
+import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import torch
+import torch.nn.functional as F
+from common import load_model
+from features import microbatches, capture, targets_for
+from geometry import load_link
+
+
+def request(url, seqs, digest, targets=True):
+    rows = [dict(ids=s["ids"], start=s["start"]) for s in seqs]
+    data = json.dumps(dict(seqs=rows, digest=digest, targets=targets)).encode()
+    with urllib.request.urlopen(url + "/score", data=data, timeout=3600) as response:
+        meta = json.loads(response.readline())
+        if len(meta["logp"]) != len(rows):
+            raise ValueError("Teacher batch size mismatch")
+        for s, lp in zip(seqs, meta["logp"]):
+            n = len(s["ids"]) - s["start"]
+            if len(lp) != n:
+                raise ValueError("Response length mismatch")
+            s["t_logp"] = lp
+            if targets:
+                layers, d = meta["shape"]
+                buf = bytearray(2 * layers * n * d * 2)
+                if response.readinto(buf) != len(buf):
+                    raise IOError("Truncated teacher payload")
+                s["z"] = torch.frombuffer(buf, dtype=torch.bfloat16).reshape(2, layers, n, d)
+        if response.read(1):
+            raise ValueError("Excess teacher payload")
+    return seqs
+
+
+@torch.no_grad()
+def score(model, link, rows, device, budget, targets):
+    head = model.get_output_embeddings()
+    for batch in microbatches(rows, budget, 32):
+        states, _, last, ids = capture(model, batch, device)
+        if targets:
+            z = targets_for(states, link).cpu()
+        offset = 0
+        for b, s in enumerate(batch):
+            start, end = s["start"], len(s["ids"])
+            if targets:
+                s["z"] = z[:, :, offset : offset + end - start].contiguous()
+                offset += end - start
+            lp = []
+            for pos in range(start, end, 128):
+                stop = min(end, pos + 128)
+                logits = head(last[b, pos - 1 : stop - 1]).float()
+                lp.append(-F.cross_entropy(logits, ids[b, pos:stop], reduction="none"))
+            s["logp"] = torch.cat(lp).tolist()
+        del last, states
+
+
+def server(port, model, link, device, budget):
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(link["digest"].encode())
+
+        def do_POST(self):
+            try:
+                payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path != "/score" or payload["digest"] != link["digest"]:
+                    raise ValueError("Wrong endpoint or adapter")
+                rows = payload["seqs"]
+                score(model, link, rows, device, budget, payload["targets"])
+                basis = link["hidden"]["basis"]
+                header = (
+                    json.dumps(
+                        dict(logp=[r["logp"] for r in rows], shape=[len(basis), basis.shape[-1]]),
+                        allow_nan=False,
+                    ).encode()
+                    + b"\n"
+                )
+            except Exception as exc:
+                self.send_error(400, str(exc))
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(header)
+            if payload["targets"]:
+                for row in rows:
+                    self.wfile.write(memoryview(row["z"].view(torch.uint8).numpy()).cast("B"))
+
+    return HTTPServer(("127.0.0.1", port), Handler)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--teacher", required=True)
+    p.add_argument("--link", required=True)
+    p.add_argument("--port", type=int, default=30401)
+    p.add_argument("--batch-tokens", type=int, default=2048)
+    a = p.parse_args()
+    link = load_link(a.link, "teacher", "cuda:0", a.teacher)
+    model = load_model(a.teacher, "cuda:0")
+    server(a.port, model, link, "cuda:0", a.batch_tokens).serve_forever()
