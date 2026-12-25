@@ -1,0 +1,57 @@
+# Link-370 without further training
+
+Run `probe_link.py --out /tmp/link370-test` in the training environment on rigga
+before removing the permanent checkpoint. Use a fresh output directory each time.
+GPU 1 holds the teacher, 2 Run15 and 3 the final checkpoint. The adapter and
+calibration records come from the original run. The script runs local model
+code from the three trusted checkpoints. No network service, optimizer, weight
+update or generation is involved.
+
+## Paired observations
+
+* `paired.jsonl` contains one row per response. Each model sees the same prefixes.
+  The script samples up to 32 positions per response, scores the observed token
+  from its preceding position and evaluates Link at the observed position.
+  Summary means weight each response equally. Intervals use a paired bootstrap
+  over responses for groups with at least 20 examples. They exclude training
+  seed variation.
+* `cal_val` is sampled from Run15 responses used for transport validation.
+  Prompts can overlap training. NLL here measures imitation of Run15. The
+  six examples each of chat, math and code use fixed authored answers. Compare
+  changes within groups. These examples cannot establish OOD generalization or
+  free generation quality. Supply more with `--tasks tasks.json`, e.g.
+  `{"logic":[["Ile dni ma tydzień?", "Tydzień ma siedem dni."]]}`.
+* KL is exact student-to-teacher KL over shared tokenizer IDs in nats at
+  temperature one. Forward KL reverses direction. Top16 uses each student's
+  own support, fixed16 always uses Run15's support. Both renormalize. Teacher
+  mass reports how much probability that student's 16 choices cover. Falling
+  top16 alongside rising full KL warrants investigating ignored probability.
+  The support comes from local logits and can differ from SGLang.
+* Swap exchanges only the output head. Compare final swap NLL with final NLL
+  to test the old readout on the new body. Compare base swap with base to
+  test the new readout on the old body. Final normalization stays with the body.
+* `vocab.jsonl` uses random non-special anchors with exact top-ten cosine neighbors
+  among non-special vocabulary entries. CKA compares centered Gram matrices of
+  unit rows. Rank PR is the participation ratio of the centered Gram. Shuffle
+  shifts teacher anchor identities. Similarity here does not establish semantic accuracy.
+
+## Mechanism probes
+
+* `layers.jsonl` stores per-block measures. For a fixed token and student layer,
+  rotate teacher vectors into student coordinates, normalize each, then take
+  their conditional transport-weighted mean. Its length is the maximum possible
+  weighted global cosine for any unit student direction. Room is this bound
+  minus observed cosine. This bound excludes channel and norm terms. Uncorrelated
+  is the RMS length under independent isotropic directions. Shifted cosine
+  cyclically shifts the selected positions within a response.
+* For the first `--edges` examples per group, coherence divides the norm of
+  the weighted gradient sum by the weighted sum of norms at the PCA projection.
+  Negative mass is the conditional probability of a negative gradient dot
+  product for two distinct edges drawn from this plan row. These probes include
+  global, channel and norm terms. They test local cancellation.
+* `gradients.jsonl` uses up to `--grad` short responses per group (at most
+  512 total and 96 response tokens). It compares both objectives across the
+  full response at input embeddings (site 0) and each block output. The VJPs
+  include downstream paths. A negative cosine indicates local opposition.
+  This cannot measure AdamW parameter updates. Use `--grad 0 --edges 0` for
+  forward only. Unset parameter gradients stay unset throughout.
