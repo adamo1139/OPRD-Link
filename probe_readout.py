@@ -230,6 +230,11 @@ def main():
     parser.add_argument("--positions", type=int, default=32)
     parser.add_argument("--tasks", type=Path)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--sweep",
+        action="store_true",
+        help="Run spectra and layer restoration instead of Procrustes",
+    )
     opt = parser.parse_args()
     if min(opt.fit, opt.cal, opt.positions) < 1 or opt.positions > 128:
         parser.error("Use positive sample counts and 1..128 positions")
@@ -250,7 +255,7 @@ def main():
         for r in read_jsonl(opt.adapter / "sequences.jsonl")
         if r["split"] == "fit" and tuple(r["ids"][: r["start"]]) not in held
     ]
-    fit_rows = random.Random(50).sample(pool, opt.fit)
+    fit_rows = [] if opt.sweep else random.Random(50).sample(pool, opt.fit)
     opt.out.mkdir(parents=True, exist_ok=False)
     (opt.out / "settings.json").write_text(
         json.dumps(
@@ -282,6 +287,10 @@ def main():
             )
     print("Final norm and head equal in loaded precision", flush=True)
     vocab = torch.tensor(sorted(set(tok.get_vocab().values())), device=opt.devices[2])
+    if opt.sweep:
+        from probe_sweep import run
+
+        return run(models, test, vocab, opt)
     pairs = []
     for i, r in enumerate(fit_rows):
         pos = positions(r, opt.positions)

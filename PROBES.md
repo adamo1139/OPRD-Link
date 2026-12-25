@@ -108,3 +108,25 @@ final normalization. No free generation or model parameter updates occur.
 Lower base KL alone only shows recovery of the original distribution.
 Inspect teacher KL and reference NLL separately, then test promising changes
 on generated answers. Calibration NLL favors Run15 by construction.
+
+## Link-50 sweep
+
+Use `probe_readout.py --sweep --download --cal 32 --positions 32 --out /tmp/link50-sweep`.
+The same three checkpoints load once. The Link GPU also holds a copy of the
+Run15 blocks. Each of 61 interventions starts from Link-50 with its original
+embedding. Blocks include their internal norms. Attention and MLP replacements
+exclude block norms. MLP includes the router and experts. Each row of sweep.jsonl
+contains all variants for one response, including two baselines. Bootstrap
+intervals are pointwise. The calibration responses may overlap training.
+
+Spectra use all tokenizer IDs, centered across rows. The unit_rows variant
+normalizes before centering. Head uses raw rows. Head_gain multiplies columns
+by final norm gains, operating on RMS-normalized inputs. Energy is the cumulative
+squared singular value fraction. PCA coverage is the fraction of head_gain
+energy in the final block's hidden or delta PCA basis. The isotropic reference
+is projection width divided by model width. Drift and output_drift give the
+fraction of observed change and its logit energy along the same directions
+on calibration positions, using unit-length inputs for head_gain.
+Projection.json separately subtracts the hidden PCA component of the change
+before final RMSNorm and recomputes centered logit energy relative to Run15.
+This ratio can exceed one. Results are saved in results.md.
