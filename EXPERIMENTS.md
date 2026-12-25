@@ -13,8 +13,9 @@
 | L50 | Run15 | OPRD-Link 256D | 50 | 12800 | 2ojuqh80 |
 | LP90 | L50 | PowerOPD α=10, PP6, świeży optimizer | 90 | 23040 | — |
 | LT370 | Run15 | Link + Top-16 OPD 1:1, PP6 | 370 | 94720 | qu4tbtlm |
+| V2-100 | Run15 | Link v0.2 + Top16, PP6 | 100 | 6400 | ypd97rot |
 
-Global batch 256, jedna odpowiedź na prompt, limit odpowiedzi 256 tokenów i całej sekwencji 2048. Po filtracji 15966 promptów treningowych i 199 ewaluacyjnych. AdamW, LR 1e-5 po rozgrzewce, bez decay LR, zamrożone routery. L50 miał trenowane embeddingi wejściowe, zamrożone final RMSNorm i LM head, 1837002 tokeny odpowiedzi. LT370 miał trenowane final RMSNorm i LM head. Top-16 wybierano z rozkładu ucznia i renormalizowano obie strony. Zapis wag BF16, routery FP32.
+Global batch 256 (V2-100 ma 64), jedna odpowiedź na prompt, limit odpowiedzi 256 tokenów i całej sekwencji 2048. Po filtracji 15966 promptów treningowych i 199 ewaluacyjnych. AdamW, LR 1e-5 po rozgrzewce, bez decay LR, zamrożone routery. L50 miał trenowane embeddingi wejściowe, zamrożone final RMSNorm i LM head, 1837002 tokeny odpowiedzi. LT370 miał trenowane final RMSNorm i LM head. Top-16 wybierano z rozkładu ucznia i renormalizowano obie strony. Zapis wag BF16, routery FP32.
 
 ### Lokalizacja
 
@@ -30,8 +31,9 @@ Podstawą ścieżek na rigga jest `/media/nvme_2tb/maked/`. B oznacza katalog `p
 | L50 | `L/runs/link-256d-50steps-20261224-190203/step_00050` |
 | LP90 | `L/runs/link50-poweropd-a10-pp6-20261224-224427/step_00090` |
 | LT370 | `L/runs/link-top16-370steps-20261225-014638/step_00370` |
+| V2-100 | `L/runs/link-v02-100steps-20261225-161211/step_00100` |
 
-**Zachować lokalny LT370 do dalszej diagnostyki.** Skrypt publikacji to `publish_top16.py`. Repozytoria docelowe na HF są podane w skryptach publikacji. Potwierdzeniem uploadu jest lokalny `hf_verified.json`.
+Skrypt publikacji to `publish_top16.py`. Repozytoria docelowe na HF są podane w skryptach publikacji. Potwierdzeniem uploadu jest lokalny `hf_verified.json`.
 
 ## Kalibracja
 
@@ -52,6 +54,7 @@ Pełne macierze planów są w `L/adapter/report.json`. Pozostałe pliki to `sequ
 | BP90 | .01271 surrogate | — | .06659 | 39923 | .5364 | .5416 | 46.3 / 82.4 / 8.6 | 16.71 / 19.09 |
 | L50 | .88195 | — | .05591 | 35142 | 1.0220 | 1.0034 | 52.7 / 84.7 / 8.4 | 17.69 / 20.01 |
 | LT370 | 1.43013 | .47905 | .52305 | 40933 | .5070 | .4892 | 39.5 / 55.0 / 5.3 | 16.26 / 17.54 |
+| V2-100 | 59.75229 | .56841 | 2.03119 | 9951 | .6142 | .6021 | 10.1 / 25.7 / 5.3 | 16.31 / 17.36 |
 
 B250 końcowy cosine .95171. BP90 miał końcowe NLL ucznia .50273 i nauczyciela 1.03878. LT370 odpowiednio .46659 i .97326. Ostatnie kroki z tabeli miały 0 ponowień alokacji.
 
@@ -76,6 +79,7 @@ B250 końcowy cosine .95171. BP90 miał końcowe NLL ucznia .50273 i nauczyciela
 | 40 | .9506 | .9081 | 124.57 | 131.0 | 25.1 |
 | 50 | 1.0497 | 1.0352 | 141.19 | 134.5 | 25.1 |
 | LT370 | .5147 | .4943 | 73.74 | 143.27 | 28.64 |
+| V2-100 | .6805 | .6555 | 99.27 | 145.88 | 31.66 |
 
 ## Łodyga / MT-Bench PL
 
@@ -89,6 +93,7 @@ B250 końcowy cosine .95171. BP90 miał końcowe NLL ucznia .50273 i nauczyciela
 | L50 | 1.07 | .96, 1.10, 1.16 | .11 | 1.31 | .84 | 98 | 2.07 | 1.97 | .98 | .28 | .15 | .73 | .82 | 1.55 |
 | LP90 | 2.12 | 1.89, 2.18, 2.28 | .21 | 2.55 | 1.69 | 97 | 3.12 | 3.82 | 1.72 | 1.16 | .52 | 1.03 | 2.34 | 3.23 |
 | LT370 | 2.13 | 2.04, 2.11, 2.23 | .10 | 2.45 | 1.80 | 97 | 3.03 | 3.90 | 1.83 | .81 | .43 | .87 | 2.55 | 3.53 |
+| V2-100 | 1.55 | 1.54, 1.59, 1.53 | .03 | 1.75 | 1.35 | 96 | 2.50 | 2.53 | 1.22 | .94 | .27 | .92 | 1.55 | 2.43 |
 | LT370 T=.76 | 2.00 | 1.94–2.11 | — | 2.23 | 1.77 | 96 | 2.92 | 3.50 | 1.48 | 1.17 | .58 | .97 | 2.37 | 2.97 |
 | LT370 T=.90 | 1.97 | 1.78–2.17 | — | 2.27 | 1.67 | 94 | 3.10 | 3.72 | 1.07 | 1.04 | .42 | .72 | 2.32 | 3.40 |
 | LT370 T=1.05 | 1.92 | 1.87–1.95 | — | 2.15 | 1.69 | 95 | 3.12 | 3.27 | 1.37 | .85 | .58 | .88 | 2.12 | 3.13 |
@@ -887,3 +892,14 @@ lokalnego FFN. Trzy kroki na riggu ukończone bez zapisu wag.
 | 3 | 9207 | .009351 | .284018 | 10.8 | 28.3 | 5.3 | 44.4 | 16.46 / 17.45 | 0 |
 
 Eval krok 3, n=8. K1 .55697, K3 .58278, KL/seq 79.3687, średnia długość 142.5, obcięte 25%. Po synchronizacji W&B powłoka zgłosiła zakończenie SGLanga podczas cleanup.
+
+## v0.2 · 100 kroków, 25.12.2026
+
+[W&B ypd97rot](https://forge.coreweave.com/wandb/adamo1139-no/poziomka-oprd-link/runs/ypd97rot). Ewaluacja po kroku 100 na 199 promptach. Łodyga obejmuje 3 przebiegi, 96% odpowiedzi po polsku i 0 pustych tur. W dwóch przebiegach oceniono po 79 z 80 pytań, w każdym zabrakło ocen obu tur jednego pytania. Przyczyna niepotwierdzona. Kategorie w tabeli powyżej pochodzą z pełnej wersji raportu.
+
+| Krok | Link | Hidden global | Attention global | FFN global | Embed MSE | Head MSE | Top16 | Norma przed clip | Czas [s] |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 99 | 45.2673 | .28376 | .53885 | .60953 | .008511 | .27498 | .64147 | 2.07397 | 46.3 |
+| 100 | 44.8877 | .28021 | .53349 | .60440 | .008793 | .27713 | .56841 | 2.03119 | 41.1 |
+
+V2-100 wykorzystał 100 × 64 = 6400 odpowiedzi, L50 wykorzystał 50 × 256 = 12800. Zmieniły się także funkcja straty i zakres trenowanych parametrów.
