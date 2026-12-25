@@ -34,9 +34,11 @@ def balanced(rows):
 
 
 def measure(m, w):
-    norm = lambda x: math.sqrt(
-        max(0, sum(x[i] * x[j] * m[i][j] for i in range(4) for j in range(4)))
-    )
+    def norm(x):
+        return math.sqrt(
+            max(0, sum(x[i] * x[j] * m[i][j] for i in range(4) for j in range(4)))
+        )
+
     geo = norm([*w, 0])
     opd = math.sqrt(m[3][3])
     total = norm([*w, 1])
