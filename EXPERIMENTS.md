@@ -615,7 +615,7 @@ PP6 używał 32 mikrobatchy po 8 sekwencji przy globalnym batchu 256. Próby na 
 
 ## D7 · Rozdzielenie sygnałów, 25.12.2026
 
-Przygotowano `probe_components.py`. Wyniki pełnych modeli oczekują na pomiar.
+Pomiar na pełnych modelach skryptem `probe_components.py` z rewizji `2d8da20`.
 Źródłem są zapisane sekwencje Run15 z kalibracji Link 256D.
 
 | Próba | Modele i zakres domyślny | Pomiar |
@@ -627,3 +627,57 @@ Przygotowano `probe_components.py`. Wyniki pełnych modeli oczekują na pomiar.
 
 Test techniczny CPU przeszedł na małych modelach Llama i Bailing MoE.
 Bez aktualizacji wag. Szczegóły protokołu w [PROBES.md](PROBES.md#d7-component-probes-on-cached-run15-responses).
+
+### D7A · Kalibracja
+
+3276 sekwencji fit, 820 val. Walidacja uczestniczy w doborze planów. Ostatnie cztery kolumny dotyczą podpróby 8 odpowiedzi.
+
+| Sygnał | EVR S | EVR T | Ef. linki | Cos fit | Cos val | Shift | SD | Ceiling | Room | Coherence | Negative mass |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Hidden | .5959 | .5113 | 28.97 | .6772 | .6774 | .0187 | .0193 | .8833 | .1935 | .7256 | .000263 |
+| Delta | .6117 | .4320 | 25.59 | .4070 | .4044 | .0150 | .0228 | .6329 | .2126 | .4923 | .000101 |
+| Attention | .8190 | .6646 | 24.23 | .4123 | .4068 | .0243 | .0214 | .6185 | .2032 | .4679 | .000069 |
+| FFN | .6100 | .4217 | 27.85 | .3403 | .3387 | .0083 | .0241 | .5913 | .2315 | .4742 | .000141 |
+
+| Wspólna masa OT | Delta | Attention | FFN |
+|---|---:|---:|---:|
+| Hidden | .8234 | .6980 | .8877 |
+| Delta | — | .7946 | .8721 |
+| Attention | — | — | .7173 |
+
+### D7B · Zmiany wyjść modułów Link50 względem Run15
+
+| Tryb | Cos | Ratio | RMS attention | RMS FFN | RMS sumy | Cos token | Ratio token |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Naturalny | .0032 | .7208 | .3154 | .4632 | .5646 | .0094 | .7307 |
+| Wspólne wejścia Run15 | .2401 | .7965 | .0856 | .0692 | .1203 | .2674 | .8150 |
+| Wpływ wejść przy wagach Link50 | −.0182 | .7190 | .2782 | .4504 | .5318 | −.0197 | .7212 |
+
+| Para | Embed CKA | Embed RMSE | Head CKA | Head RMSE |
+|---|---:|---:|---:|---:|
+| Instruktor / Run15 | .474812 | .096423 | .231923 | .527138 |
+| Instruktor / Link50 | .475379 | .096266 | .231923 | .527138 |
+| Run15 / Link50 | .999991 | .000392 | 1 | 0 |
+
+### D7C · Gradienty Run15
+
+| Tabela | Wiersze | MSE | Norma Top16 | Norma relacji | Cos |
+|---|---:|---:|---:|---:|---:|
+| embed_tokens | 1407 | .009220 | .171698 | .000799 | −.005244 |
+| lm_head | 3402 | .308363 | 1.531470 | .008828 | .001146 |
+
+Kolejność w komórkach to norma gradientu, cos z Top16 i cos między dwiema partiami. Każdy sygnał ma wagę 1. Kreska oznacza zerową normę.
+
+| Blok / grupa | Hidden | Delta | Attention | FFN | Top16 | Lokalny A | Lokalny F |
+|---|---|---|---|---|---|---|---|
+| 1 attn | 0.14539 / 0.104 / 0.631 | 0.12959 / 0.051 / 0.697 | 0.22145 / 0.041 / 0.736 | 0.10861 / 0.044 / 0.665 | 0.58355 / 1.000 / 0.018 | 0.09754 / -0.008 / 0.713 | — |
+| 1 block | 0.14919 / 0.104 / 0.627 | 0.13209 / 0.054 / 0.690 | 0.22351 / 0.043 / 0.729 | 0.11196 / 0.045 / 0.658 | 0.60670 / 1.000 / 0.015 | 0.09754 / -0.008 / 0.713 | 0.01627 / 0.005 / 0.718 |
+| 1 mlp | 0.03347 / 0.108 / 0.554 | 0.02560 / 0.101 / 0.523 | 0.03028 / 0.104 / 0.445 | 0.02718 / 0.054 / 0.553 | 0.16600 / 1.000 / -0.019 | — | 0.01627 / 0.017 / 0.718 |
+| 8 attn | 0.09409 / 0.112 / 0.549 | 0.09371 / 0.111 / 0.671 | 0.12232 / 0.104 / 0.581 | 0.08280 / 0.078 / 0.653 | 0.95969 / 1.000 / 0.097 | 0.05775 / 0.049 / 0.392 | — |
+| 8 block | 0.09671 / 0.117 / 0.519 | 0.09645 / 0.114 / 0.637 | 0.12521 / 0.105 / 0.558 | 0.08627 / 0.084 / 0.608 | 1.06238 / 1.000 / 0.079 | 0.05775 / 0.044 / 0.392 | 0.01239 / -0.008 / 0.244 |
+| 8 shared | 0.01578 / 0.187 / 0.197 | 0.01658 / 0.165 / 0.290 | 0.02014 / 0.147 / 0.274 | 0.01829 / 0.118 / 0.268 | 0.28425 / 1.000 / 0.006 | — | 0.01065 / -0.052 / 0.258 |
+| 8 routed | 0.01585 / 0.198 / 0.086 | 0.01574 / 0.176 / 0.162 | 0.01766 / 0.143 / 0.124 | 0.01584 / 0.153 / 0.166 | 0.35616 / 1.000 / 0.004 | — | 0.00633 / 0.023 / 0.217 |
+| 16 attn | 0.00824 / -0.088 / 0.522 | 0.01745 / -0.033 / 0.647 | 0.04653 / 0.001 / 0.686 | 0.00866 / -0.134 / 0.501 | 0.37051 / 1.000 / 0.143 | 0.04653 / 0.001 / 0.686 | — |
+| 16 block | 0.00999 / -0.024 / 0.377 | 0.02250 / -0.008 / 0.533 | 0.04653 / 0.000 / 0.686 | 0.01994 / -0.037 / 0.433 | 0.82371 / 1.000 / 0.076 | 0.04653 / 0.000 / 0.686 | 0.01796 / -0.012 / 0.418 |
+| 16 shared | 0.00531 / 0.005 / 0.154 | 0.01337 / -0.002 / 0.409 | — | 0.01705 / -0.025 / 0.440 | 0.57773 / 1.000 / 0.082 | — | 0.01705 / -0.025 / 0.440 |
+| 16 routed | 0.00192 / 0.062 / 0.124 | 0.00482 / 0.036 / 0.280 | — | 0.00565 / 0.028 / 0.249 | 0.45546 / 1.000 / 0.029 | — | 0.00565 / 0.028 / 0.249 |
