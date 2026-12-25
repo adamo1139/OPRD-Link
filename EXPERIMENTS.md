@@ -9,6 +9,7 @@
 | Skrót | Start | Cel | Kroki | Odpowiedzi | W&B |
 |---|---|---|---:|---:|---|
 | B250 | Run15 | OPRD-Bridge r=8, 15 par | 250 | 64000 | ypqeduqj |
+| P90 | Run15 | PowerOPD α=10, PP6 | 90 | 23040 | 0dsl7qwo |
 | BP90 | B250 | PowerOPD α=10 | 90 | 23040 | zf3b7tjg |
 | L50 | Run15 | OPRD-Link 256D | 50 | 12800 | 2ojuqh80 |
 | LP90 | L50 | PowerOPD α=10, PP6, świeży optimizer | 90 | 23040 | — |
@@ -27,6 +28,7 @@ Podstawą ścieżek na rigga jest `/media/nvme_2tb/maked/`. B oznacza katalog `p
 | Run15 | `B/models/poziomka_instruct_eksperyment_bieg15_5214.` |
 | Teacher | `B/models/instruktor-lotnictwa-7B-2-hf` |
 | B250 | `B/runs/train250-20261224-010955/step_00250` |
+| P90 | `L/runs/run15-poweropd-a10-90steps-20261225-202331/step_00090` |
 | BP90 | `B/runs/poweropd-a10-90steps-20261224-124741/step_00090` |
 | Adapter | `L/adapter/link.pt` |
 | L50 | `L/runs/link-256d-50steps-20261224-190203/step_00050` |
@@ -53,6 +55,7 @@ Pełne macierze planów są w `L/adapter/report.json`. Pozostałe pliki to `sequ
 | Koniec treningu | Loss | Top16 KL | Grad norm | Tokeny w kroku | K1 train | K3 train | Rollout z nauczycielem / trening / sync [s] | VRAM allocated / reserved [GiB] |
 |---|---:|---:|---:|---:|---:|---:|---|---|
 | B250 | .01207 | — | .01654 | 36961 | .8512 | .8538 | 62.4 / 88.0 / 8.6 | 17.62 / 19.47 |
+| P90 | .01230 surrogate | — | .06706 | 38569 | .5439 | .5671 | 30.0 / 41.2 / 5.3 | 15.80 / 16.85 |
 | BP90 | .01271 surrogate | — | .06659 | 39923 | .5364 | .5416 | 46.3 / 82.4 / 8.6 | 16.71 / 19.09 |
 | L50 | .88195 | — | .05591 | 35142 | 1.0220 | 1.0034 | 52.7 / 84.7 / 8.4 | 17.69 / 20.01 |
 | LT370 | 1.43013 | .47905 | .52305 | 40933 | .5070 | .4892 | 39.5 / 55.0 / 5.3 | 16.26 / 17.54 |
@@ -74,6 +77,7 @@ B250 końcowy cosine .95171. BP90 miał końcowe NLL ucznia .50273 i nauczyciela
 | Eval | K1 | K3 | KL/odp. | Długość | Limit [%] |
 |---|---:|---:|---:|---:|---:|
 | B250 | .8297 | .8394 | 113.03 | 136.22 | 29.15 |
+| P90 | .5667 | .5432 | 78.03 | 137.69 | 26.63 |
 | BP90 | .5407 | .5771 | 78.48 | 145.15 | 29.65 |
 | L50 krok 0 | .6580 | .6514 | 95.80 | 145.6 | 29.1 |
 | 10 | .6682 | .6518 | 93.13 | 139.4 | 29.6 |
@@ -93,6 +97,7 @@ B250 końcowy cosine .95171. BP90 miał końcowe NLL ucznia .50273 i nauczyciela
 |---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Run15 | 2.25 | 2.16–2.31 | — | 2.46 | 2.03 | 94 | 3.12 | 3.52 | 2.05 | 1.72 | .95 | .93 | 2.50 | 3.20 |
 | B250 | 1.56 | 1.55, 1.60, 1.52 | .04 | 1.75 | 1.36 | 97 | 2.40 | 2.67 | 1.23 | .71 | .97 | 1.13 | 1.27 | 2.05 |
+| P90 | 2.27 | 2.27, 2.24, 2.29 | .03 | 2.64 | 1.89 | 96 | 3.13 | 4.20 | 1.92 | 1.17 | .82 | 1.15 | 2.53 | 3.15 |
 | BP90 | 2.26 | 2.18, 2.32, 2.29 | .08 | 2.56 | 1.96 | 97 | 3.33 | 4.33 | 1.65 | 1.43 | .42 | 1.17 | 2.56 | 3.22 |
 | L50 | 1.07 | .96, 1.10, 1.16 | .11 | 1.31 | .84 | 98 | 2.07 | 1.97 | .98 | .28 | .15 | .73 | .82 | 1.55 |
 | LP90 | 2.12 | 1.89, 2.18, 2.28 | .21 | 2.55 | 1.69 | 97 | 3.12 | 3.82 | 1.72 | 1.16 | .52 | 1.03 | 2.34 | 3.23 |
@@ -920,3 +925,7 @@ V2-100 wykorzystał 100 × 64 = 6400 odpowiedzi, L50 wykorzystał 50 × 256 = 12
 | 100 | 40.4113 | .23614 | .48880 | .52834 | .008717 | .27340 | .56562 | 2.00450 | 41.5 |
 
 Eval na 199 promptach. Łodyga, trzy przebiegi, zero pustych tur. Sonda nie wykryła pętli. Różnice względem V2-100 z zaokrąglonych średnich wyniosły +0.09 ogółem, −0.01 w T1 i +0.18 w T2.
+
+## P90 · PowerOPD bezpośrednio z Run15, 25.12.2026
+
+[W&B 0dsl7qwo](https://forge.coreweave.com/wandb/adamo1139-no/poziomka-opd-repair/runs/0dsl7qwo). Bez wcześniejszego etapu OPRD. Ewaluacja KL na 199 promptach. NLL ucznia i nauczyciela w kroku 90 wyniosły .48931 i 1.03277. Trzy przebiegi Łodygi dotyczą jednego checkpointu. Różnice względem Run15 z zaokrąglonych średnich wyniosły +0.02 ogółem, +0.18 w T1 i −0.14 w T2.
