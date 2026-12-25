@@ -13,16 +13,24 @@ from geometry import load_link
 
 def request(url, seqs, digest, targets=True):
     rows = [dict(ids=s["ids"], start=s["start"]) for s in seqs]
+    for row, seq in zip(rows, seqs):
+        if "top16" in seq:
+            row["top16"] = seq["top16"]
     data = json.dumps(dict(seqs=rows, digest=digest, targets=targets)).encode()
     with urllib.request.urlopen(url + "/score", data=data, timeout=3600) as response:
         meta = json.loads(response.readline())
         if len(meta["logp"]) != len(rows):
             raise ValueError("Teacher batch size mismatch")
-        for s, lp in zip(seqs, meta["logp"]):
+        for i, (s, lp) in enumerate(zip(seqs, meta["logp"])):
             n = len(s["ids"]) - s["start"]
             if len(lp) != n:
                 raise ValueError("Response length mismatch")
             s["t_logp"] = lp
+            if "top16" in s:
+                scores = meta["top16"][i]
+                if len(scores) != n or any(len(row) != 16 for row in scores):
+                    raise ValueError("Teacher top-16 length mismatch")
+                s["t_top16"] = scores
             if targets:
                 layers, d = meta["shape"]
                 buf = bytearray(2 * layers * n * d * 2)
@@ -37,6 +45,13 @@ def request(url, seqs, digest, targets=True):
 @torch.no_grad()
 def score(model, link, rows, device, budget, targets):
     head = model.get_output_embeddings()
+    top16 = any("top16" in s for s in rows)
+    if top16:
+        for s in rows:
+            if len(s["top16"]) != len(s["ids"]) - s["start"] or any(
+                len(r) != 16 or min(r) < 0 or max(r) >= head.weight.size(0) for r in s["top16"]
+            ):
+                raise ValueError("Invalid student support")
     for batch in microbatches(rows, budget, 32):
         states, _, last, ids = capture(model, batch, device, retain_states=targets)
         if targets:
@@ -48,17 +63,25 @@ def score(model, link, rows, device, budget, targets):
             hidden.append(last[b, start - 1 : end - 1])
             labels.append(ids[b, start:end])
         h, y = torch.cat(hidden), torch.cat(labels)
-        lp = torch.cat(
-            [
-                -F.cross_entropy(head(x).float(), target, reduction="none")
-                for x, target in zip(h.split(512), y.split(512))
-            ]
-        ).cpu()
+        if top16:
+            ids16 = torch.tensor([r for s in batch for r in s["top16"]], device=device)
+        sampled, selected = [], []
+        for i, (x, target) in enumerate(zip(h.split(512), y.split(512))):
+            logits = head(x).float()
+            sampled.append(-F.cross_entropy(logits, target, reduction="none"))
+            if top16:
+                selected.append(logits.gather(1, ids16[i*512:(i+1)*512]))
+            del logits
+        lp = torch.cat(sampled).cpu()
+        if top16:
+            scores = torch.cat(selected).cpu()
         offset = 0
         for s in batch:
             stop = offset + len(s["ids"]) - s["start"]
             if targets:
                 s["z"] = z[:, :, offset:stop].contiguous()
+            if top16:
+                s["scores"] = scores[offset:stop].tolist()
             s["logp"] = lp[offset:stop].tolist()
             offset = stop
         del h, hidden
@@ -82,7 +105,7 @@ def server(port, model, link, device, budget):
                 shape = list(link["hidden"]["basis"].shape[::2]) if payload["targets"] else None
                 header = (
                     json.dumps(
-                        dict(logp=[r["logp"] for r in rows], shape=shape),
+                        dict(logp=[r["logp"] for r in rows], shape=shape, top16=[r.get("scores") for r in rows]),
                         allow_nan=False,
                     ).encode()
                     + b"\n"

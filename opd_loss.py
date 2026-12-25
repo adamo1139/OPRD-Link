@@ -115,3 +115,34 @@ def response_inputs(last, seqs):
         torch.tensor(old, device=last.device, dtype=torch.float32),
         torch.tensor(teacher, device=last.device, dtype=torch.float32),
     )
+
+
+def rollout_top16(meta, count):
+    rows = meta.get("output_top_logprobs")
+    if not rows or len(rows) != count:
+        raise ValueError("Missing or misaligned SGLang output_top_logprobs")
+    ids = [[item[1] for item in row] for row in rows]
+    if any(len(row) != 16 or len(set(row)) != 16 or min(row) < 0 for row in ids):
+        raise ValueError("Expected 16 distinct student token IDs per response position")
+    return ids
+
+
+def top16_loss(head, hidden, labels, seqs):
+    """Reverse KL on fixed rollout support, summed over response positions."""
+    ids = torch.tensor([row for s in seqs for row in s["top16"]], device=hidden.device)
+    teacher = torch.tensor([row for s in seqs for row in s["t_top16"]], device=hidden.device, dtype=torch.float32)
+    if ids.shape != teacher.shape or ids.shape != (len(hidden), 16):
+        raise ValueError("Misaligned top-16 targets")
+
+    def chunk(h, target, candidates, scores):
+        logits = head(h).float()
+        logq = logits.gather(1, candidates).log_softmax(-1)
+        logp = scores.detach().log_softmax(-1)
+        kl = (logq.exp() * (logq - logp)).sum()
+        with torch.no_grad():
+            lp = sampled_logp(logits, target)
+        return kl, lp
+
+    parts = [checkpoint(chunk, *xs, use_reentrant=False, preserve_rng_state=False)
+             for xs in zip(*(w.split(head.opd_chunk_tokens) for w in (hidden, labels, ids, teacher)))]
+    return torch.stack([x[0] for x in parts]).sum(), torch.cat([x[1] for x in parts])

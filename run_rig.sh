@@ -30,7 +30,7 @@ LINK_ARGS=(--link "$ADAPTER")
 if [[ "$MODE" == train ]]; then
   case "$PARALLEL/$OBJECTIVE" in
     pp6/poweropd) LINK_ARGS=() ;;
-    pp6/link|pp6/link-poweropd|fsdp2/link) ;;
+    pp6/link|pp6/link-top16|pp6/link-poweropd|fsdp2/link) ;;
     *) echo "Unsupported LINK_PARALLEL / LINK_OBJECTIVE" >&2; exit 2 ;;
   esac
 fi

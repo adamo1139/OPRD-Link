@@ -6,7 +6,7 @@ import torch
 import torch.distributed as dist
 from features import microbatches, capture
 from batch_runtime import geometry_loss
-from opd_loss import patch_opd_head, response_inputs, reward_stats
+from opd_loss import patch_opd_head, response_inputs, reward_stats, top16_loss
 from teacher_server import request
 from weight_sync import checkpoint_tensor, full_bf16
 
@@ -29,6 +29,8 @@ def partition(model, rank, args, cuts=CUTS):
     if not model.is_last:
         model.lm_head = None
         decoder.norm = torch.nn.Identity()
+    elif args.objective == "link-top16":
+        model.lm_head.opd_chunk_tokens = args.opd_logit_chunk
     elif args.objective != "link":
         patch_opd_head(model.lm_head, args.opd_logit_chunk, "power", args.power_alpha)
     return model
@@ -144,14 +146,19 @@ def stage_loss(model, mb, x, link, args, device):
         stats["link_loss"] = loss.detach()
     if model.is_last and args.objective != "link":
         h, labels, old, teacher = response_inputs(last, mb)
-        opd, logp = model.lm_head(h, labels, old, teacher)
+        if args.objective == "link-top16":
+            opd, logp = top16_loss(model.lm_head, h, labels, mb)
+            stats["top16_kl"] = opd.detach()
+            loss = loss + args.top16_weight * opd
+        else:
+            opd, logp = model.lm_head(h, labels, old, teacher)
+            stats["opd_surrogate"] = opd.detach()
+            loss = opd if loss is None else loss + args.power_weight * opd
         stats.update(
-            opd_surrogate=opd.detach(),
             student_nll=-logp.sum(),
             teacher_nll=-teacher.sum(),
             train_rollout_logp_abs_diff=(logp - old).abs().sum(),
         )
-        loss = opd if loss is None else loss + args.power_weight * opd
     return last, loss, stats
 
 
@@ -167,7 +174,8 @@ def train_pipeline(model, seqs, link, args, device, progress):
             for k in ("global_distance", "channel_distance", "norm_error")
         ]
     if args.objective != "link":
-        keys += ["opd_surrogate", "student_nll", "teacher_nll", "train_rollout_logp_abs_diff"]
+        keys.append("top16_kl" if args.objective == "link-top16" else "opd_surrogate")
+        keys += ["student_nll", "teacher_nll", "train_rollout_logp_abs_diff"]
     sums = torch.zeros(len(keys), device=device)
 
     def forward(mb, x):
@@ -206,9 +214,11 @@ def run_batch(model, seqs, link, args, device, progress, control):
     logs = [None]
     if rank == 0:
         request(args.teacher, seqs, link["digest"], targets=use_link)
-        logs[0] = [s["t_logp"] for s in seqs]
+        logs[0] = [(s["t_logp"], s.get("t_top16")) for s in seqs]
     dist.broadcast_object_list(logs, src=0, group=control)
-    for s, lp in zip(seqs, logs[0]):
+    for s, (lp, scores) in zip(seqs, logs[0]):
+        if args.objective == "link-top16":
+            s["t_top16"] = scores
         s["t_logp"] = lp
     if use_link:
         # Broadcast each target once. Keep the full batch in host memory only.
@@ -226,7 +236,7 @@ def run_batch(model, seqs, link, args, device, progress, control):
     stats = train_pipeline(model, seqs, link, args, device, progress)
     for s in seqs:
         s.pop("z", None)
-    if args.objective != "link":
+    if args.objective in ("poweropd", "link-poweropd"):
         stats.update(reward_stats(seqs, "power", args.power_alpha))
     stats["teacher_seconds"] = elapsed
     return stats

@@ -3,6 +3,7 @@
 
 import argparse
 import pipeline
+from opd_loss import rollout_top16
 import json
 import os
 import random
@@ -75,7 +76,7 @@ class Rollouts:
             self.pos += 1
         return out
 
-    def generate(self, prompts, seed=None):
+    def generate(self, prompts, seed=None, top16=False):
         a = self.args
         ids = [render_prompt_ids(self.tok, p["messages"], False) for p in prompts for _ in range(a.samples)]
         started = time.monotonic()
@@ -88,9 +89,10 @@ class Rollouts:
         }
         if seed is not None:
             sp["sampling_seed"] = seed
-        res = post(
-            a.sglang + "/generate", {"input_ids": ids, "sampling_params": sp, "return_logprob": True}
-        )
+        payload = {"input_ids": ids, "sampling_params": sp, "return_logprob": True}
+        if top16:
+            payload["top_logprobs_num"] = 16
+        res = post(a.sglang + "/generate", payload)
         if len(res) != len(ids):
             raise ValueError("SGLang zwrocil niepelna liczbe odpowiedzi")
         seqs = []
@@ -107,6 +109,8 @@ class Rollouts:
                     "finish": (r["meta_info"].get("finish_reason") or {}).get("type"),
                 }
             )
+            if top16:
+                seqs[-1]["top16"] = rollout_top16(r["meta_info"], len(out_ids))
         if not seqs:
             raise ValueError("SGLang nie wygenerowal zadnych tokenow odpowiedzi")
         if any(len(s["ids"]) > a.max_seq_len for s in seqs):
@@ -116,7 +120,7 @@ class Rollouts:
         return seqs
 
     def batch(self):
-        return self.generate(self._next_prompts(self.args.prompts_per_step))
+        return self.generate(self._next_prompts(self.args.prompts_per_step), top16=self.args.objective == "link-top16")
 
 
 def kl_stats(seqs):
@@ -228,7 +232,8 @@ def main():
     p.add_argument("--student", required=True)
     p.add_argument("--link")
     p.add_argument("--parallel", choices=["fsdp2", "pp6"], default="fsdp2")
-    p.add_argument("--objective", choices=["link", "poweropd", "link-poweropd"], default="link")
+    p.add_argument("--objective", choices=["link", "poweropd", "link-poweropd", "link-top16"], default="link")
+    p.add_argument("--top16-weight", type=float, default=1.0)
     p.add_argument("--power-alpha", type=float, default=10.0)
     p.add_argument("--power-weight", type=float, default=1.0)
     p.add_argument("--opd-logit-chunk", type=int, default=128)
@@ -307,11 +312,13 @@ def main():
     if args.micro_sequences is None:
         args.micro_sequences = 8 if pp else 32
     if not pp and args.objective != "link":
-        p.error("PowerOPD requires --parallel pp6 in this trainer")
+        p.error("Token OPD requires --parallel pp6 in this trainer")
     if args.objective != "poweropd" and not args.link:
         p.error("Link requires --link")
     if not (0 < args.power_weight < np.inf and 0 < args.power_alpha < np.inf and args.opd_logit_chunk > 0):
         p.error("Invalid PowerOPD configuration")
+    if not 0 < args.top16_weight < np.inf:
+        p.error("Invalid top16-weight")
     if args.edge_chunk < 1 or not 0 <= args.delta_weight <= 1 or not 0 <= args.norm_weight < np.inf:
         p.error("Invalid chunk or Link loss weights")
     try:
@@ -411,9 +418,12 @@ def main():
         dist.all_reduce(total)
         n_train = int(total)
     log0(f"world {world}, trainable parameters {n_train / 1e9:.2f}B")
-    log0(
-        f"{args.parallel} objective={args.objective}, frozen routers, alpha={args.power_alpha}, power_weight={args.power_weight}, digest={args.link_digest}"
-    )
+    if args.objective == "link-top16":
+        log0(f"pp6 objective=link-top16, student support, reverse KL weight={args.top16_weight}, trainable LM head + final norm, frozen routers, digest={args.link_digest}")
+    else:
+        log0(
+            f"{args.parallel} objective={args.objective}, frozen routers, alpha={args.power_alpha}, power_weight={args.power_weight}, digest={args.link_digest}"
+        )
     log0(
         f"global batch {args.global_batch_size} odpowiedzi = {args.prompts_per_step} promptow x {args.samples}; "
         f"{world} rang treningu, micro-sequences={args.micro_sequences}, akumulacja gradientow"

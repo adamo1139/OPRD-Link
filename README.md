@@ -79,3 +79,16 @@ LINK_PARALLEL=pp6 LINK_OBJECTIVE=link-poweropd bash run_rig.sh train \
 ~~~
 
 Metryka `padding_ratio` podaje udział paddingu we wszystkich pozycjach mikrobatchy. Przy OOM na etapach PP zmniejsz `--micro-sequences` do 4. Domyślny tryb `run_rig.sh train` bez zmiennych pozostaje FSDP2 z Linkiem. Test referencyjny na CPU uruchamia `OMP_NUM_THREADS=1 python -m unittest test_pipeline`. Opcjonalne TEST_BAILING wskazuje lokalny katalog z zaufanym kodem Poziomki do testu na małym losowym MoE.
+
+### Joint Link + top-16 OPD (PP6)
+
+Set `LINK_PARALLEL=pp6 LINK_OBJECTIVE=link-top16` for `bash run_rig.sh train`.
+Start from the student used to calibrate the adapter. Every update minimizes
+Link + `--top16-weight` (default 1) times reverse KL on the rollout student's
+16 candidates, following [LastOPD, Eq. 1](https://arxiv.org/pdf/2609.28845#page=4).
+Both distributions are renormalized on those IDs at the same prefix. The
+teacher scores these candidates in its Link forward pass. The last stage
+recomputes student logits with gradients, including the LM head and final
+norm from step one. Routers stay frozen. Both losses use the global response
+token count. W&B logs unweighted `train/top16_kl` and `train/link_loss`;
+sampled KL metrics still use full-vocabulary log probabilities.

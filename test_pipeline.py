@@ -19,7 +19,7 @@ def worker(rank, store, path):
         "gloo", rank=rank, world_size=6, init_method="file://" + store, timeout=timedelta(seconds=45)
     )
     try:
-        for mode in ("link-poweropd", "link", "poweropd"):
+        for mode in ("link-top16", "link-poweropd", "link", "poweropd"):
             compare(rank, mode, path)
     except Exception:
         import traceback
@@ -66,6 +66,7 @@ def compare(rank, mode, path):
         opd_logit_chunk=3,
         power_alpha=10.0,
         power_weight=0.7,
+        top16_weight=0.4,
         micro_tokens=64,
         micro_sequences=2,
         delta_weight=0.5,
@@ -91,8 +92,12 @@ def compare(rank, mode, path):
             s_logp=[-0.1, -0.4],
             t_logp=[-0.3, -0.03],
         )
-        for i in range(15 if mode == "link-poweropd" else 3)
+        for i in range(15 if mode.startswith("link-") else 3)
     ]
+    if mode == "link-top16":
+        for seq in seqs:
+            seq["top16"] = [torch.randperm(64)[:16].tolist() for _ in range(2)]
+            seq["t_top16"] = torch.randn(2, 16).tolist()
     pairs = pipeline.masters(stage)
     stats = pipeline.train_pipeline(stage, seqs, link, args, "cpu", lambda *_: None)
     total = 0.0
@@ -100,7 +105,15 @@ def compare(rank, mode, path):
         loss = 0.0
         if mode != "poweropd":
             loss = link_loss(ref, mb, link, "cpu", args)[0]
-        if mode != "link":
+        if mode == "link-top16":
+            last = pipeline.capture(ref, mb, "cpu")[2]
+            h = response_inputs(last, mb)[0]
+            ids = torch.tensor([r for seq in mb for r in seq["top16"]])
+            teacher = torch.tensor([r for seq in mb for r in seq["t_top16"]])
+            q = torch.distributions.Categorical(logits=ref.lm_head(h).gather(1, ids))
+            p = torch.distributions.Categorical(logits=teacher)
+            loss += 0.4 * torch.distributions.kl_divergence(q,p).sum()
+        elif mode != "link":
             last = pipeline.capture(ref, mb, "cpu")[2]
             h, y, s, t = response_inputs(last, mb)
             lp = ref.lm_head(h).float().log_softmax(-1).gather(1, y[:, None]).squeeze(1)
@@ -122,6 +135,9 @@ def compare(rank, mode, path):
         torch.testing.assert_close(
             grads[id(stage.get_parameter(name))], params[key].grad, atol=2e-5, rtol=2e-4, msg=key
         )
+    if mode == "link-top16" and rank == 5:
+        for param in (stage.lm_head.weight, stage.model.norm.weight):
+            assert grads[id(param)].norm() > 0
     norm = pipeline.clip([m for _, m in pairs], 1.0)
     torch.testing.assert_close(
         norm, torch.nn.utils.clip_grad_norm_(ref.parameters(), 1.0), rtol=1e-4, atol=1e-5

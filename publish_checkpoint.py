@@ -49,6 +49,7 @@ def summary(run):
         "delta_global_distance",
         "delta_channel_distance",
         "delta_norm_error",
+        "top16_kl",
         "opd_surrogate",
         "student_nll",
         "teacher_nll",
@@ -75,7 +76,9 @@ def summary(run):
         details.append(
             f"Link SHA-256 `{args['link_digest']}`. Hidden weight {1 - args['delta_weight']:g}, residual change weight {args['delta_weight']:g}, log-norm coefficient {args['norm_weight']:g}."
         )
-    if mode != "link":
+    if mode == "link-top16":
+        details.append(f"Joint reverse KL on the student's renormalized top 16 with coefficient {args['top16_weight']:g}. Trainable final normalization and output head.")
+    elif mode != "link":
         details.append(
             f"Sampled-token PowerOPD with alpha {args['power_alpha']:g} and coefficient {args['power_weight'] if mode == 'link-poweropd' else 1:g}. The final normalization and output head were trainable."
         )

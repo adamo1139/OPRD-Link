@@ -119,6 +119,13 @@ class LinkTest(unittest.TestCase):
                     score(t, tl, rows[:5], "cpu", 32, True)
                     for x, y in zip(got, rows):
                         torch.testing.assert_close(x["z"], y["z"])
+                    samples = [dict(r, top16=[list(range(15,-1,-1))]*(len(r["ids"])-r["start"])) for r in rows[:5]]
+                    request(url, samples, sl["digest"])
+                    for sample in samples:
+                        ids = torch.tensor([sample["ids"]])
+                        logits = t(ids).logits[0, sample["start"]-1:-1]
+                        expected = logits.gather(1, torch.tensor(sample["top16"]))
+                        torch.testing.assert_close(torch.tensor(sample["t_top16"]), expected)
                     self.assertNotIn("z", request(url, rows[6:7], sl["digest"], False)[0])
                 finally:
                     http.shutdown()

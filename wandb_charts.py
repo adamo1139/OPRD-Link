@@ -20,6 +20,7 @@ class TrainingCharts:
     def plots(self, plot):
         groups = {
             "link_loss": ("Training objective", ["train/loss", "train/link_loss"]),
+            "top16": ("Link and reverse KL", ["train/link_loss", "train/top16_kl"]),
             "poweropd": ("PowerOPD surrogate", ["train/opd_surrogate"]),
             "logp_gap": ("Train vs rollout log probability", ["train/train_rollout_logp_abs_diff"]),
             "geometry": (
