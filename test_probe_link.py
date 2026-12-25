@@ -78,3 +78,20 @@ class ProbeTest(unittest.TestCase):
             self.assertIn("final T* 1.5 fit n 1", summary)
             self.assertIn("math n 1 T=1.5000 forward=0.6000", summary)
             self.assertIn("cal_val n 1 T=1.0000 forward=0.1000", summary)
+
+    def test_weight_vjp(self):
+        from probe_weights import measure, metrics
+
+        with tempfile.TemporaryDirectory() as root:
+            s, t, sl, tl, rows, args, _ = fixture(root)
+            args.top16_weight = 1.0
+            s.requires_grad_(False)
+            t.requires_grad_(False)
+            old = [p.clone() for p in s.parameters()]
+            result = measure(s, t, (sl, tl), rows[:2], args, None, 1)
+            self.assertGreater(result["block"]["ratio"], 0)
+            self.assertAlmostEqual(metrics(1, 1, 0)["cos_opd_x1"], 2**-0.5)
+            for x, p in zip(old, s.parameters()):
+                self.assertFalse(p.requires_grad)
+                self.assertIsNone(p.grad)
+                self.assertTrue(torch.equal(x, p))

@@ -256,7 +256,7 @@ def probe(models, links, row, args, conflict=False, vocab=None, temperatures=Non
     ]
 
 
-def gradient_probe(student, teacher, links, row, args, vocab=None):
+def objective_graph(student, teacher, links, row, args, vocab=None):
     """Full response. Compare gradients at decoder outputs including indirect paths."""
     sl, tl = links
     device = student.lm_head.weight.device
@@ -292,7 +292,12 @@ def gradient_probe(student, teacher, links, row, args, vocab=None):
         kl(top.log_softmax(-1), p.gather(1, ids).log_softmax(-1)).sum()
         * args.top16_weight
     )
-    sites = [inp, *outputs]
+    return loss, opd, [inp, *outputs]
+
+
+def gradient_probe(student, teacher, links, row, args, vocab=None):
+    """Compare gradients at decoder outputs including indirect paths."""
+    loss, opd, sites = objective_graph(student, teacher, links, row, args, vocab)
     a = torch.autograd.grad(loss, sites, retain_graph=True)
     b = torch.autograd.grad(opd, sites)
     result = []
@@ -468,6 +473,12 @@ def main():
         type=Path,
         help="Rebuild a temperature run summary from saved JSONL files",
     )
+    parser.add_argument(
+        "--weight-blocks",
+        type=int,
+        nargs="+",
+        help="Only probe parameter gradients in these 1-based blocks",
+    )
     parser.add_argument("--temperature-test", action="store_true")
     opt = parser.parse_args()
     if opt.replay:
@@ -527,6 +538,10 @@ def main():
         ):
             raise ValueError("Tokenizer IDs outside model vocabulary")
     vocab = torch.tensor(sorted(shared), device=opt.devices[1])
+    if opt.weight_blocks:
+        from probe_weights import run
+
+        return run(models, sl, tl, rows, args, opt, vocab, write)
     if opt.anchors:
         valid = shared - set(tok.all_special_ids)
         for r in vocab_probe(models, valid, opt.anchors):

@@ -69,3 +69,16 @@ The specific metric subtracts the mean cosine over all mismatched pairs
 within the same response from matched cosine. Single-position responses
 are excluded from this contrast. It tests position specificity including
 lexical and positional effects. It cannot isolate reasoning.
+
+## Decoder parameter gradients
+
+Use `--weight-blocks 1 8 16 --grad 8 --cal 128` to run only this diagnostic.
+Each group uses the first up to eight short sequences (length at most 384,
+response at most 96). For each checkpoint and block separately, autograd
+computes two matrix gradients on identical prefixes, summed in FP32 before
+dividing by response token count. The router is frozen. No optimizer runs.
+The input embeddings, head, biases and normalization vectors are excluded.
+The weights.jsonl records include matrix and aggregate results. The ratio is
+the Link norm divided by the weighted OPD norm. cos_opd_xK compares OPD
+with OPD + K times Link. This local calculation cannot predict AdamW updates
+or the generalization of a new run.
