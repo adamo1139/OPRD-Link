@@ -310,3 +310,34 @@ templates. Treat bootstrap intervals as conditional on these short references.
   Negative test deltas indicate lower teacher-to-student KL or reference
   NLL. baseline.json and steps.json store per-response means in that order.
   No checkpoint, generation or optimizer state is saved.
+
+## D16–D19 · Full attention gradients and whitening
+
+```bash
+python -u probe_rank.py --d9 "$DIAG9" --d12 "$DIAG12" --out "$DIAG16" --devices cuda:1 cuda:2 --work cuda:3 --batch 16 --lr 5e-6 --ridge 0.1
+```
+
+* D16 splits Bailing's contiguous Q, K, V row ranges using actual GQA
+  counts. O is the dense output projection. Head indices follow rows in
+  Q/K/V and columns in O. full.json stores the eight largest shares per
+  axis and zero-based indices for each projection. PR uses squared
+  singular values. A zero matrix has undefined PR.
+* D17 aggregates every coordinate in attention projections of the D12
+  blocks over the D9 source responses. Cosines compare concatenated
+  matrices to pooled D12 dev gradients. The all row covers these selected
+  attention matrices only. Local objectives detach between every pair of
+  blocks. CKA and Power propagate globally. Mixtures use equal scalar
+  weights. D17 averages pooled component gradients in FP32.
+* D18 records clipped gradients, fresh AdamW master deltas and rounded
+  weight deltas for the same projections on the first 16 responses by
+  default. The update covers the whole student except routers. Pure
+  representation terms bypass the output head. Changed percentages use
+  parameters receiving gradients. Each candidate starts from Run15.
+* D19 estimates population covariance of token-conditioned residuals on
+  D9 means rows, per matched site and model. Subtract the residual mean,
+  regularize by ridge times average variance, and apply inverse Cholesky
+  to both responses and the same 128 anchor vectors before normalization.
+  This preserves width and gives the same cosines as symmetric whitening.
+  White terms keep their respective D9 partitions. The test reuses D15
+  templates and prompts. Deltas and paired intervals are exploratory.
+  Negative deltas mean lower loss. No rollout or checkpoint writes.

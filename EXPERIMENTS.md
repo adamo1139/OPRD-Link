@@ -979,3 +979,23 @@ D10–D11 dotyczą tylko Run15. Normy gradientów oszacowano na próbkowanych ws
 | top16 | .413 | −.167 | −.429 | .257 | .024 | −.443 | −.135 | −.074 |
 
 Pełne wyniki w `results.md`, `alignment.json`, `gradients.json` i `plans.json` w katalogu pomiaru. D11 mierzy cosinus gradientów przed optymalizatorem.
+
+## D12–D15 · 2026-12-25
+
+`diagnostics-transfer-20261225-233624`. D12, blok 8 attention, original/math,
+k=0. Cosinus forward KL dla raw wyniósł +0.73950 na próbce współrzędnych
+i +0.01162 na pełnych macierzach. Dla pool0 odpowiednio −0.81573 i
+−0.00160. Największe 0.1% współrzędnych QKV bloku 8 dla pool0 skupia
+98.383% energii. D13–D14 używały próbkowania. W rankingu dev pool0@1
+uzyskał +0.11391, conditional@4 +0.10434, CKA −0.04692.
+
+D15, pojedynczy krok, 16 odpowiedzi źródłowych, 16 przykładów testowych
+na domenę. Średnie z czterech domen na podstawie zaokrąglonych delt.
+
+| Wariant | Zmienione % | Δ forward KL | Δ NLL |
+|---|---:|---:|---:|
+| power | 2.6467 | +.000126 | +.000570 |
+| cka | 2.3137 | −.001064 | −.000453 |
+| cka+power | 2.6488 | −.000822 | −.000043 |
+| pool0@1 | .4784 | −.000926 | −.000921 |
+| pool0@1+power | 2.6467 | +.000679 | +.000236 |

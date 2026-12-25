@@ -7,7 +7,7 @@ from probe_spectrum import OOD
 
 
 @contextmanager
-def virtual_step(model, backward, lr):
+def virtual_step(model, backward, lr, observe=None):
     params = [p for k, p in model.named_parameters() if ".mlp.gate.weight" not in k]
     if any(p.requires_grad or p.grad is not None for p in params):
         raise ValueError("Expected frozen model")
@@ -37,12 +37,10 @@ def virtual_step(model, backward, lr):
             for p, g in grads.items():
                 old = original[p] = p.detach().to("cpu", copy=True)
                 g.mul_(factor)
-                new = (
-                    old.float()
-                    .clone()
-                    .addcdiv_(g, g.abs().add_(1e-8), value=-lr)
-                    .to(p.dtype)
-                )
+                master = old.float().clone().addcdiv_(g, g.abs().add_(1e-8), value=-lr)
+                new = master.to(p.dtype)
+                if observe is not None:
+                    observe(p, g, old, master, new)
                 changed += int((new != old).sum())
                 count += p.numel()
                 p.copy_(new)
