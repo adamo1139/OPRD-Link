@@ -49,5 +49,5 @@ def report(records):
                     group,
                     "n",
                     len(subset),
-                    *[f"{k}={mean(r[i][k] for r in subset):.4f}" for k in subset[0]],
+                    *[f"{k}={mean(r[i][k] for r in subset):.4f}" for k in subset[0][i]],
                 )

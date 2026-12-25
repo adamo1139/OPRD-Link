@@ -417,6 +417,24 @@ def summarize(rows, layers, grads):
                     )
 
 
+def replay(folder):
+    def read(name):
+        return [
+            json.loads(line)
+            for line in (folder / (name + ".jsonl")).read_text().splitlines()
+        ]
+
+    scores = read("paired")
+    layers = read("layers")
+    grads = read("gradients") if (folder / "gradients.jsonl").exists() else []
+    scales = read("temperature")
+    if [(r["group"], r["index"]) for r in scores] != [
+        (r["group"], r["index"]) for r in scales
+    ]:
+        raise ValueError("Temperature and paired results do not match")
+    save_summary(folder, scores, layers, grads, scales)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", type=Path, default=RUN)
@@ -443,9 +461,17 @@ def main():
         type=Path,
         help="JSON object mapping category to [[prompt,reference],...]",
     )
-    parser.add_argument("--out", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--out", type=Path)
+    mode.add_argument(
+        "--replay",
+        type=Path,
+        help="Rebuild a temperature run summary from saved JSONL files",
+    )
     parser.add_argument("--temperature-test", action="store_true")
     opt = parser.parse_args()
+    if opt.replay:
+        return replay(opt.replay)
     if opt.temperature_test and opt.cal < 2:
         parser.error("Temperature split requires at least two calibration responses")
     if (
@@ -549,19 +575,24 @@ def main():
                     grads.append(dict(group=group, index=i, model=name, **r))
                     write("gradients", grads[-1])
                 del local
+    save_summary(opt.out, scores, layers, grads, scales)
+
+
+def save_summary(folder, scores, layers, grads, scales):
     from contextlib import redirect_stdout
     import io
 
     buf = io.StringIO()
     with redirect_stdout(buf):
         summarize(scores, layers, grads)
+        offset = buf.tell()
         if scales:
             probe_temperature.report(scales)
+    (folder / "summary.txt").write_text(buf.getvalue())
     if scales:
-        probe_temperature.report(scales)
-    (opt.out / "summary.txt").write_text(buf.getvalue())
+        print(buf.getvalue()[offset:], end="")
     print(*[s for s in buf.getvalue().splitlines() if s.startswith("grad ")], sep="\n")
-    print("Done", opt.out)
+    print("Done", folder)
 
 
 if __name__ == "__main__":

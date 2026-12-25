@@ -55,3 +55,26 @@ class ProbeTest(unittest.TestCase):
         out = transport(x, x[None], torch.ones(1), None, 1, 0.1, False)
         self.assertEqual(float(out["specific"]), 1.0)
         self.assertEqual(float(out["mismatch"]), 0.0)
+
+    def test_temperature_replay(self):
+        import json
+        from pathlib import Path
+        from probe_link import replay
+        from probe_temperature import GRID
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for i, group in enumerate(["cal_val", "cal_val", "math"]):
+                meta = dict(group=group, index=i)
+                scale = [
+                    dict(T=t, forward=abs(t - (1.5 if i == 0 else 0.9))) for t in GRID
+                ]
+                for name, val in [("temperature", scale), ("paired", dict(kl=0.25))]:
+                    with (root / (name + ".jsonl")).open("a") as f:
+                        print(json.dumps(dict(**meta, base=val, final=val)), file=f)
+            (root / "layers.jsonl").touch()
+            replay(root)
+            summary = (root / "summary.txt").read_text()
+            self.assertIn("final T* 1.5 fit n 1", summary)
+            self.assertIn("math n 1 T=1.5000 forward=0.6000", summary)
+            self.assertIn("cal_val n 1 T=1.0000 forward=0.1000", summary)
