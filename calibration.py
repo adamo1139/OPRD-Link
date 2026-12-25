@@ -82,6 +82,10 @@ class Side:
             states, aux, *_ = capture(self.model, batch, self.device, extras=self.extra)
             for q in self.signals:
                 moments[q].update(states, q, aux)
+        projections = {q: moments.pop(q).finish(self.dim, self.bs) for q in self.signals}
+        self.install(projections)
+
+    def install(self, projections):
         self.pca = {}
         self.evr = {}
         self.weights = {}
@@ -89,7 +93,7 @@ class Side:
         self.sources = []
         self.routes = {}
         for q in self.signals:
-            pca, self.evr[q] = moments.pop(q).finish(self.dim, self.bs)
+            pca, self.evr[q] = projections[q]
             self.pca[q] = {k: v.to(self.device) for k, v in pca.items()}
             sig = []
             for i, layer in enumerate(self.layers):
@@ -155,7 +159,7 @@ def affinity(m):
 
 
 @torch.no_grad()
-def calibrate(student, teacher, fit, val, identity, args, *, signals=SIGNALS):
+def calibrate(student, teacher, fit, val, identity, args, *, signals=SIGNALS, paired=False):
     d = args.dim
     if not fit or not val or d < 1 or args.channel < 1 or d % args.channel:
         raise ValueError("Need fit/validation and dim divisible by channel")
@@ -166,9 +170,14 @@ def calibrate(student, teacher, fit, val, identity, args, *, signals=SIGNALS):
     ]
     s, t = sides
     m, n = len(s.layers), len(t.layers)
-    for name, side in zip(("student", "teacher"), sides):
-        print("PCA + weight signatures", name, flush=True)
-        side.prepare(fit, args.batch_tokens)
+    if paired:
+        from paired_basis import prepare_pair
+
+        prepare_pair(s, t, fit, args.batch_tokens)
+    else:
+        for name, side in zip(("student", "teacher"), sides):
+            print("PCA + weight signatures", name, flush=True)
+            side.prepare(fit, args.batch_tokens)
     cross = {q: torch.zeros(m * d, n * d, device=work) for q in signals}
     energy = {q: [torch.zeros(depth, d, device=work) for depth in (m, n)] for q in signals}
 
@@ -251,5 +260,8 @@ def calibrate(student, teacher, fit, val, identity, args, *, signals=SIGNALS):
             weighted_cos=float((cos.cpu() * plan).sum()),
             effective_links_per_row=torch.special.entr(plan * m).sum(1).exp().tolist(),
         )
-    report["plan_overlap"] = float(torch.minimum(link["hidden"]["plan"], link["delta"]["plan"]).sum())
+    if paired:
+        link["projection"] = report["projection"] = "paired-cross-svd"
+    if "delta" in signals:
+        report["plan_overlap"] = float(torch.minimum(link["hidden"]["plan"], link["delta"]["plan"]).sum())
     return link, report

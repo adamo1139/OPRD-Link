@@ -49,6 +49,14 @@ def summary(run):
         "delta_global_distance",
         "delta_channel_distance",
         "delta_norm_error",
+        "attention_global_distance",
+        "attention_channel_distance",
+        "attention_norm_error",
+        "ffn_global_distance",
+        "ffn_channel_distance",
+        "ffn_norm_error",
+        "embedding_mse",
+        "head_mse",
         "top16_kl",
         "opd_surrogate",
         "student_nll",
@@ -72,11 +80,23 @@ def summary(run):
     mode = args.get("objective", "link")
     method = "OPRD-Link 256D" if mode == "link" else mode
     details = []
-    if mode != "poweropd":
+    warmup = args.get("warmup_steps")
+    if warmup is None:
+        warmup = int(steps * args["warmup"])
+    if mode == "link-v2":
+        method = "OPRD-Link v0.2 + Top16"
+        details.append(
+            f"Frozen Link SHA-256 `{args['link_digest']}`. Hidden weight {args['hidden_weight']:g}, "
+            f"attention {args['attention_weight']:g}, local FFN {args['ffn_weight']:g}, "
+            f"log-norm coefficient {args['norm_weight']:g}. No residual-change loss. "
+            f"Token relation MSE weights for input embeddings and LM head were "
+            f"{args['embedding_weight']:g} and {args['head_weight']:g}."
+        )
+    elif mode != "poweropd":
         details.append(
             f"Link SHA-256 `{args['link_digest']}`. Hidden weight {1 - args['delta_weight']:g}, residual change weight {args['delta_weight']:g}, log-norm coefficient {args['norm_weight']:g}."
         )
-    if mode == "link-top16":
+    if mode in ("link-top16", "link-v2"):
         details.append(f"Joint reverse KL on the student's renormalized top 16 with coefficient {args['top16_weight']:g}. Trainable final normalization and output head.")
     elif mode != "link":
         details.append(
@@ -103,7 +123,7 @@ This is a standalone student. Inference requires the included Bailing model code
 
 The student generated **{sequences:,} responses** ({tokens:,} response tokens) during training with [OPRD-Link](https://github.com/adamo1139/OPRD-Link) and [Instruktor Lotnictwa 7B 2](https://huggingface.co/cpral/instruktor-lotnictwa-7B-2-hf).
 
-- AdamW, peak LR {args["lr"]}, {int(steps * args["warmup"])} warmup steps, {args["lr_schedule"]} schedule after warmup, global batch {args["global_batch_size"]}.
+- AdamW, peak LR {args["lr"]}, {warmup} warmup steps, {args["lr_schedule"]} schedule after warmup, global batch {args["global_batch_size"]}.
 - Maximum response length {args["max_new_tokens"]} tokens. Full sequence limit {args["max_seq_len"]}.
 - {description}
 - Frozen router weights. Export in BF16 with FP32 routers.

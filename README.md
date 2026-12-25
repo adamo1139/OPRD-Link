@@ -123,3 +123,28 @@ two small requests and no PCA or OT fitting. The decoder loss is averaged
 over response tokens. Weighted endpoint losses are added separately.
 W&B shows weighted loss terms, raw relation errors and overall gradient norm.
 Router histograms include replay and checkpoint recomputation.
+
+### Paired calibration without PCA
+
+Run `python -u fit_paired.py --adapter "$LINK_ROOT/adapter" --out "$LINK_ROOT/paired-256"`
+on the rig with the original manifest and sequences. Use a new output directory.
+Set `LINK_ADAPTER="$LINK_ROOT/paired-256/components.pt"` for the v0.2 launcher.
+No new generation is needed during calibration.
+
+For each hidden, attention and FFN layer, accumulate the centered cross moment of
+its outputs against the other model's mean output across depth at the same token.
+The leading left singular vectors (randomized SVD, 32 extra directions, two
+power iterations) define that layer's basis. The depth average gives all layers
+equal weight, so opposite directions can cancel. Width remains 256 for the
+original run. Each pair then gets its own Procrustes rotation and channel
+permutations. Transport uses the original held-out split. The report records
+null PCA variance fractions. Compare downstream quality separately because
+cosines in different bases measure different projections.
+
+### Archiving the original v0.2 run
+
+On rigga, `python publish_v02.py --publish --cleanup` publishes step 100,
+checks the public HF revision and deletes matching final weights plus completed
+intermediate weights at steps 25, 50 and 75 in that run only. Intermediate
+weights are discarded without upload. Logs and the HF receipt remain.
+`python publish_v02.py --restore` restores the final weights from that revision.
