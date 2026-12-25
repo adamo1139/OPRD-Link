@@ -44,3 +44,14 @@ class ProbeTest(unittest.TestCase):
         result = distribution(logits, logits, torch.arange(4), logits.topk(16).indices)
         self.assertEqual(float(result["kl"].sum()), 0.0)
         self.assertEqual(float(result["top16"].sum()), 0.0)
+
+    def test_scale_and_mismatch(self):
+        from probe_temperature import sweep
+
+        logits = torch.randn(20, 32)
+        grid = sweep(1.5 * logits, logits, torch.arange(20))
+        self.assertEqual(min(grid, key=lambda r: r["forward"])["T"], 1.5)
+        x = torch.eye(3)
+        out = transport(x, x[None], torch.ones(1), None, 1, 0.1, False)
+        self.assertEqual(float(out["specific"]), 1.0)
+        self.assertEqual(float(out["mismatch"]), 0.0)

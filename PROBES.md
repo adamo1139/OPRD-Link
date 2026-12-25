@@ -55,3 +55,17 @@ update or generation is involved.
   include downstream paths. A negative cosine indicates local opposition.
   This cannot measure AdamW parameter updates. Use `--grad 0 --edges 0` for
   forward only. Unset parameter gradients stay unset throughout.
+
+## Temperature and positional alignment
+
+Pass `--temperature-test --cal 128 --grad 0 --edges 0` to fit a single
+student temperature per checkpoint by minimum mean forward KL on even
+calibration indices, then evaluate on odd indices and authored continuations.
+Teacher temperature stays at one. This changes neither weights nor prefixes.
+The full grid is in temperature.jsonl. Compare both calibrated models, plus
+their T=1 baselines. This diagnostic cannot predict free-running scores.
+
+The specific metric subtracts the mean cosine over all mismatched pairs
+within the same response from matched cosine. Single-position responses
+are excluded from this contrast. It tests position specificity including
+lexical and positional effects. It cannot isolate reasoning.

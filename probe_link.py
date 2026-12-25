@@ -16,6 +16,7 @@ from geometry import SIGNALS, load_link, project, edge_terms
 from batch_runtime import geometry_loss
 from moe_fast import patch_model, moe_blocks
 from publish_top16 import RUN
+import probe_temperature
 
 # Fixed reference continuations, deliberately short. These are probes, not a benchmark.
 TASKS = {
@@ -165,6 +166,11 @@ def transport(x, y, weights, perm, channel, norm_weight, conflict):
         uncorrelated=p.norm(),
         shifted_cos=(target.roll(1, 0) * F.normalize(x, dim=-1)).sum(-1).mean(),
     )
+    if len(x) > 1:
+        # Exact expected mismatched cosine over all distinct positions in this response.
+        u = F.normalize(x, dim=-1)
+        mismatch = ((target.sum(0) * u.sum(0)).sum() / len(x) - cos) / (len(x) - 1)
+        out.update(mismatch=mismatch, specific=cos - mismatch)
     if conflict:
         with torch.enable_grad():
             leaf = x.detach().expand_as(y).clone().requires_grad_()
@@ -183,7 +189,7 @@ def transport(x, y, weights, perm, channel, norm_weight, conflict):
 
 
 @torch.no_grad()
-def probe(models, links, row, args, conflict=False, vocab=None):
+def probe(models, links, row, args, conflict=False, vocab=None, temperatures=None):
     """models are teacher, base, final. Everything is paired at the sequence level."""
     sl, tl = links
     pos = row["positions"]
@@ -210,6 +216,8 @@ def probe(models, links, row, args, conflict=False, vocab=None):
         ("final", states[2], lf, base.lm_head, lasts[2]),
     ]:
         v = {k: t.mean() for k, t in distribution(logits, lt, labels, support).items()}
+        if temperatures is not None:
+            temperatures[name] = probe_temperature.sweep(logits, lt, labels)
         swapped = (
             head(last[0, [j - 1 for j in pos]].to(head.weight.device))
             .float()
@@ -224,6 +232,7 @@ def probe(models, links, row, args, conflict=False, vocab=None):
         v["link"] = loss / len(pos)
         for k, q in enumerate(SIGNALS):
             e = sl[q]
+            specific = []
             for i in range(len(local) - 1):
                 x = project(feature(local, i, q), e, i)
                 y = (z[k].float() @ e["rotation"][i].mT) * e["scale"][i, :, None, None]
@@ -237,6 +246,10 @@ def probe(models, links, row, args, conflict=False, vocab=None):
                     conflict,
                 )
                 layers.append(dict(model=name, signal=q, layer=i + 1, **metrics))
+                if "specific" in metrics:
+                    specific.append(metrics["specific"])
+            if specific:
+                v[q + "_specific"] = torch.stack(specific).mean()
         values.append(v)
     return [{k: float(t) for k, t in v.items()} for v in values], [
         {k: float(t) if torch.is_tensor(t) else t for k, t in r.items()} for r in layers
@@ -320,6 +333,7 @@ def vocab_probe(models, valid, n):
                 neighbors.append(scores.topk(10).indices.cpu())
             nn = torch.cat(neighbors)
             del x
+            g = g.double()
             center = g - g.mean(0) - g.mean(1, keepdim=True) + g.mean()
             if ref is None:
                 ref = (nn, center)
@@ -347,13 +361,16 @@ def summarize(rows, layers, grads):
     for group in sorted({r["group"] for r in rows}):
         rr = [r for r in rows if r["group"] == group]
         print(group, "n=", len(rr), "Run15 -> 370")
-        for key in rr[0]["base"]:
-            a, b = [torch.tensor([r[m][key] for r in rr]) for m in ["base", "final"]]
+        for key in sorted(set().union(*(r["base"] for r in rr))):
+            paired = [r for r in rr if key in r["base"] and key in r["final"]]
+            a, b = [
+                torch.tensor([r[m][key] for r in paired]) for m in ["base", "final"]
+            ]
             line = f" {key:16} {a.mean():.4f} -> {b.mean():.4f}"
-            if len(rr) >= 20:
+            if len(paired) >= 20:
                 idx = torch.randint(
-                    len(rr),
-                    (2000, len(rr)),
+                    len(paired),
+                    (2000, len(paired)),
                     generator=torch.Generator().manual_seed(370),
                 )
                 low, high = (b - a)[idx].mean(1).quantile(torch.tensor([0.025, 0.975]))
@@ -371,6 +388,8 @@ def summarize(rows, layers, grads):
                     "ceiling",
                     "room",
                     "shifted_cos",
+                    "mismatch",
+                    "specific",
                     "uncorrelated",
                     "coherence",
                     "negative_mass",
@@ -425,7 +444,10 @@ def main():
         help="JSON object mapping category to [[prompt,reference],...]",
     )
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--temperature-test", action="store_true")
     opt = parser.parse_args()
+    if opt.temperature_test and opt.cal < 2:
+        parser.error("Temperature split requires at least two calibration responses")
     if (
         min(opt.cal, opt.grad, opt.edges, opt.anchors) < 0
         or not 1 <= opt.positions <= 128
@@ -485,6 +507,7 @@ def main():
             write("vocab", r)
             print(r, flush=True)
     scores, layers, grads = [], [], []
+    scales = []
     for group, i, row in rows:
         positions = row.get("positions", list(range(row["start"], len(row["ids"]))))
         n = min(len(positions), opt.positions)
@@ -492,9 +515,13 @@ def main():
             positions[(2 * j + 1) * len(positions) // (2 * n)] for j in range(n)
         ]
         meta = dict(group=group, index=i, id=row.get("id"), positions=n)
+        record = meta.copy() if opt.temperature_test else None
         (base, final), details = probe(
-            models, (sl, tl), row, args, i < opt.edges, vocab
+            models, (sl, tl), row, args, i < opt.edges, vocab, record
         )
+        if record is not None:
+            write("temperature", record)
+            scales.append(record)
         scores.append(dict(**meta, base=base, final=final))
         write("paired", scores[-1])
         for r in details:
@@ -528,6 +555,10 @@ def main():
     buf = io.StringIO()
     with redirect_stdout(buf):
         summarize(scores, layers, grads)
+        if scales:
+            probe_temperature.report(scales)
+    if scales:
+        probe_temperature.report(scales)
     (opt.out / "summary.txt").write_text(buf.getvalue())
     print(*[s for s in buf.getvalue().splitlines() if s.startswith("grad ")], sep="\n")
     print("Done", opt.out)
