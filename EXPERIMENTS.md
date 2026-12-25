@@ -277,9 +277,117 @@ Trójki oznaczają B-KL / F-KL / NLL. Po 6 odpowiedzi w każdej kategorii.
 | shift | .3895/1.1118/3.4140 | .2538/.7018/1.4415 | .2276/.6086/1.5141 |
 | centered | .4496/1.1532/3.4751 | .2903/.7317/1.4645 | .2555/.6464/1.5209 |
 
-### D6 · A i B, oczekiwanie na pomiar z rigga
+### D6 · A i B, Link-50
 
-Kod `a6980fe`, [procedura](PROBES.md#link-50-sweep). 32 cal, po 6 chat, kod, matematyka. Do 32 pozycji. 61 podmian i 2 punkty odniesienia. Pełne widma i udział PCA w energii głowicy. Pliki w `L/diagnostics-sweep-*/` to `results.md`, `summary.txt`, `spectra.json`, `projection.json`, `sweep.jsonl` i `settings.json`.
+Kod `a6980fe`, [procedura](PROBES.md#link-50-sweep). 32 odpowiedzi cal i po 6 dla chatu, kodu i matematyki, do 32 pozycji. Final RMSNorm i LM head Run15 i L50 były identyczne w precyzji odczytu. W katalogu `L/diagnostics-sweep-*/` są `results.md`, `summary.txt`, `spectra.json`, `projection.json`, `sweep.jsonl` i `settings.json`. Log konsoli obejmował A dla cal i B dla wszystkich grup. Pozostałe tabele A są na rigga.
+
+#### B · Widmo LM head
+
+Cały słownik tokenizera. Centrowanie po wierszach słownika. Unit rows oznacza normalizację wierszy przed centrowaniem, head oznacza macierz bez normalizacji wierszy, head_gain uwzględnia mnożniki końcowego RMSNorm. PR to odwrotność sumy kwadratów udziałów energii. Kolumny k podają skumulowany procent sumy kwadratów wartości singularnych.
+
+| Model | Wariant | PR | k=1 | 8 | 32 | 128 | 256 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Uczeń | unit_rows | 1003.50 | 1.64 | 4.04 | 8.89 | 20.75 | 31.82 |
+| Uczeń | head | 1049.71 | 1.55 | 3.84 | 8.52 | 20.18 | 31.16 |
+| Uczeń | head_gain | 1074.96 | 1.46 | 3.75 | 8.47 | 20.19 | 31.20 |
+| Nauczyciel | unit_rows | 30.06 | 15.44 | 31.80 | 42.67 | 55.45 | 62.37 |
+| Nauczyciel | head | 29.04 | 15.50 | 32.49 | 42.39 | 54.42 | 61.29 |
+| Nauczyciel | head_gain | 26.95 | 16.05 | 33.66 | 43.50 | 55.37 | 62.13 |
+
+Udział energii head_gain w bazach PCA ostatniego bloku. Każda baza ma 256 wymiarów.
+
+| Model | Hidden % | Delta % | Izotropowo 256/H % |
+|---|---:|---:|---:|
+| Uczeń | 21.91 | 19.96 | 12.50 |
+| Nauczyciel | 12.13 | 16.37 | 6.25 |
+
+Zmiana Run15 → L50 na cal. Drift to procent energii zmiany reprezentacji w pierwszych k kierunkach. Output drift waży kwadraty współczynników dodatkowo kwadratami wartości singularnych. Dla head wejściem jest stan po normie, dla head_gain stan jednostkowy przed mnożnikami normy.
+
+| Macierz | Miara | k=1 | 8 | 32 | 128 | 256 |
+|---|---|---:|---:|---:|---:|---:|
+| head | drift | 0.08 | 2.46 | 7.64 | 18.61 | 28.17 |
+| head | output drift | 1.88 | 12.55 | 27.62 | 47.23 | 59.16 |
+| head_gain | drift | 0.07 | 1.69 | 7.04 | 17.36 | 26.18 |
+| head_gain | output drift | 1.70 | 9.81 | 26.90 | 46.84 | 58.72 |
+
+Od zmiany stanu przed RMSNorm odjęto jej rzut na bazę hidden PCA ucznia. Ponownie obliczono normę i logity. Ostatnia kolumna to stosunek energii wycentrowanej różnicy logitów względem Run15 po tej operacji do energii przed nią.
+
+| Grupa | n | Zmiana stanu w PCA % | Pozostała energia różnicy logitów % |
+|---|---:|---:|---:|
+| cal | 32 | 52.40 | 42.52 |
+| chat | 6 | 46.08 | 39.85 |
+| kod | 6 | 47.07 | 46.74 |
+| matematyka | 6 | 46.24 | 45.94 |
+
+#### A · Podmiany na cal, n=32
+
+Każdy wariant przywraca wskazane części Run15 w L50. Embedding pozostaje z L50 także w block_all. Całe bloki zawierają normy wewnętrzne, attention i MLP podmieniano bez tych norm. First i last oznaczają pierwsze i ostatnie k bloków. Top1 to zgodność z Run15. Δ F-KL względem L50 i punktowe CI95 pochodzą z 2000 sparowanych prób bootstrapowych. Wartości zaokrąglano oddzielnie. Pomiar na ustalonych prefiksach.
+
+| Wariant | B-KL | F-KL | R-KL | NLL | Top1 | Δ F-KL | CI95 |
+|---|---:|---:|---:|---:|---:|---:|---|
+| run15 | 0.0000 | 0.4719 | 0.6741 | 0.7637 | 1.0000 | -0.3466 | [-0.4011, -0.2935] |
+| link50 | 0.4046 | 0.8185 | 1.2505 | 1.1503 | 0.7753 | +0.0000 | [+0.0000, +0.0000] |
+| block_01 | 0.3657 | 0.7874 | 1.1538 | 1.1130 | 0.7924 | -0.0311 | [-0.0403, -0.0227] |
+| block_02 | 0.3772 | 0.7948 | 1.1862 | 1.1246 | 0.7860 | -0.0236 | [-0.0284, -0.0188] |
+| block_03 | 0.3780 | 0.7944 | 1.1917 | 1.1240 | 0.7860 | -0.0241 | [-0.0283, -0.0199] |
+| block_04 | 0.3631 | 0.7786 | 1.1660 | 1.1114 | 0.7939 | -0.0399 | [-0.0470, -0.0336] |
+| block_05 | 0.3549 | 0.7722 | 1.1486 | 1.0990 | 0.7958 | -0.0462 | [-0.0539, -0.0389] |
+| block_06 | 0.3488 | 0.7658 | 1.1386 | 1.0915 | 0.7948 | -0.0527 | [-0.0601, -0.0457] |
+| block_07 | 0.3496 | 0.7684 | 1.1404 | 1.0935 | 0.7958 | -0.0501 | [-0.0566, -0.0433] |
+| block_08 | 0.3287 | 0.7503 | 1.1143 | 1.0725 | 0.8007 | -0.0682 | [-0.0775, -0.0588] |
+| block_09 | 0.3266 | 0.7498 | 1.1163 | 1.0706 | 0.8017 | -0.0687 | [-0.0782, -0.0597] |
+| block_10 | 0.3102 | 0.7345 | 1.0830 | 1.0520 | 0.8149 | -0.0840 | [-0.0966, -0.0719] |
+| block_11 | 0.3197 | 0.7394 | 1.0980 | 1.0655 | 0.8080 | -0.0791 | [-0.0905, -0.0679] |
+| block_12 | 0.3237 | 0.7421 | 1.1153 | 1.0711 | 0.8002 | -0.0764 | [-0.0869, -0.0662] |
+| block_13 | 0.3316 | 0.7529 | 1.1352 | 1.0782 | 0.8002 | -0.0656 | [-0.0755, -0.0566] |
+| block_14 | 0.3445 | 0.7621 | 1.1607 | 1.0906 | 0.7934 | -0.0564 | [-0.0652, -0.0484] |
+| block_15 | 0.3624 | 0.7785 | 1.1880 | 1.1088 | 0.7866 | -0.0399 | [-0.0465, -0.0336] |
+| block_16 | 0.3602 | 0.7724 | 1.2029 | 1.1108 | 0.7939 | -0.0461 | [-0.0561, -0.0370] |
+| block_all | 0.0005 | 0.4711 | 0.6737 | 0.7639 | 0.9951 | -0.3473 | [-0.4014, -0.2943] |
+| attention_01 | 0.3716 | 0.7908 | 1.1680 | 1.1182 | 0.7924 | -0.0277 | [-0.0351, -0.0209] |
+| attention_02 | 0.3887 | 0.8044 | 1.2125 | 1.1358 | 0.7812 | -0.0141 | [-0.0177, -0.0106] |
+| attention_03 | 0.3870 | 0.8016 | 1.2098 | 1.1325 | 0.7841 | -0.0169 | [-0.0201, -0.0137] |
+| attention_04 | 0.3812 | 0.7964 | 1.2003 | 1.1271 | 0.7841 | -0.0221 | [-0.0273, -0.0176] |
+| attention_05 | 0.3753 | 0.7910 | 1.1909 | 1.1188 | 0.7890 | -0.0275 | [-0.0328, -0.0223] |
+| attention_06 | 0.3702 | 0.7855 | 1.1794 | 1.1148 | 0.7909 | -0.0330 | [-0.0384, -0.0282] |
+| attention_07 | 0.3769 | 0.7927 | 1.1925 | 1.1220 | 0.7860 | -0.0258 | [-0.0300, -0.0216] |
+| attention_08 | 0.3611 | 0.7795 | 1.1670 | 1.1069 | 0.7899 | -0.0390 | [-0.0454, -0.0332] |
+| attention_09 | 0.3603 | 0.7787 | 1.1745 | 1.1040 | 0.7919 | -0.0398 | [-0.0458, -0.0342] |
+| attention_10 | 0.3558 | 0.7756 | 1.1556 | 1.0980 | 0.7958 | -0.0429 | [-0.0501, -0.0365] |
+| attention_11 | 0.3632 | 0.7814 | 1.1718 | 1.1071 | 0.7875 | -0.0371 | [-0.0439, -0.0306] |
+| attention_12 | 0.3633 | 0.7795 | 1.1729 | 1.1082 | 0.7919 | -0.0390 | [-0.0440, -0.0343] |
+| attention_13 | 0.3706 | 0.7877 | 1.1899 | 1.1179 | 0.7890 | -0.0308 | [-0.0354, -0.0267] |
+| attention_14 | 0.3701 | 0.7857 | 1.2027 | 1.1153 | 0.7860 | -0.0328 | [-0.0381, -0.0278] |
+| attention_15 | 0.3835 | 0.7993 | 1.2179 | 1.1294 | 0.7802 | -0.0192 | [-0.0226, -0.0160] |
+| attention_16 | 0.3798 | 0.7941 | 1.2156 | 1.1253 | 0.7851 | -0.0244 | [-0.0295, -0.0194] |
+| attention_all | 0.0831 | 0.5320 | 0.7355 | 0.8373 | 0.9038 | -0.2865 | [-0.3286, -0.2474] |
+| mlp_01 | 0.3957 | 0.8115 | 1.2251 | 1.1413 | 0.7773 | -0.0070 | [-0.0101, -0.0041] |
+| mlp_02 | 0.3894 | 0.8049 | 1.2125 | 1.1358 | 0.7851 | -0.0136 | [-0.0165, -0.0107] |
+| mlp_03 | 0.3940 | 0.8090 | 1.2224 | 1.1401 | 0.7773 | -0.0095 | [-0.0118, -0.0073] |
+| mlp_04 | 0.3835 | 0.7976 | 1.2065 | 1.1290 | 0.7851 | -0.0209 | [-0.0249, -0.0174] |
+| mlp_05 | 0.3796 | 0.7942 | 1.1988 | 1.1250 | 0.7851 | -0.0242 | [-0.0286, -0.0202] |
+| mlp_06 | 0.3787 | 0.7945 | 1.1982 | 1.1233 | 0.7851 | -0.0240 | [-0.0281, -0.0201] |
+| mlp_07 | 0.3756 | 0.7918 | 1.1956 | 1.1203 | 0.7851 | -0.0267 | [-0.0304, -0.0229] |
+| mlp_08 | 0.3673 | 0.7848 | 1.1856 | 1.1093 | 0.7880 | -0.0337 | [-0.0385, -0.0288] |
+| mlp_09 | 0.3668 | 0.7855 | 1.1848 | 1.1122 | 0.7909 | -0.0329 | [-0.0371, -0.0289] |
+| mlp_10 | 0.3544 | 0.7727 | 1.1658 | 1.1020 | 0.7929 | -0.0458 | [-0.0523, -0.0392] |
+| mlp_11 | 0.3571 | 0.7736 | 1.1687 | 1.1026 | 0.7929 | -0.0449 | [-0.0506, -0.0393] |
+| mlp_12 | 0.3619 | 0.7777 | 1.1866 | 1.1104 | 0.7880 | -0.0408 | [-0.0467, -0.0349] |
+| mlp_13 | 0.3628 | 0.7814 | 1.1891 | 1.1074 | 0.7856 | -0.0371 | [-0.0434, -0.0314] |
+| mlp_14 | 0.3763 | 0.7915 | 1.2039 | 1.1219 | 0.7841 | -0.0269 | [-0.0317, -0.0224] |
+| mlp_15 | 0.3822 | 0.7964 | 1.2171 | 1.1265 | 0.7851 | -0.0221 | [-0.0264, -0.0182] |
+| mlp_16 | 0.3826 | 0.7942 | 1.2318 | 1.1332 | 0.7890 | -0.0243 | [-0.0302, -0.0187] |
+| mlp_all | 0.0919 | 0.5370 | 0.7833 | 0.8476 | 0.8989 | -0.2815 | [-0.3208, -0.2422] |
+| first_2 | 0.3474 | 0.7695 | 1.1119 | 1.0971 | 0.7934 | -0.0490 | [-0.0609, -0.0377] |
+| last_2 | 0.3244 | 0.7385 | 1.1519 | 1.0765 | 0.8032 | -0.0800 | [-0.0943, -0.0665] |
+| first_4 | 0.3066 | 0.7295 | 1.0346 | 1.0612 | 0.8105 | -0.0890 | [-0.1056, -0.0740] |
+| last_4 | 0.2304 | 0.6567 | 1.0169 | 0.9836 | 0.8408 | -0.1618 | [-0.1875, -0.1379] |
+| first_6 | 0.2417 | 0.6693 | 0.9309 | 0.9979 | 0.8330 | -0.1492 | [-0.1748, -0.1268] |
+| last_6 | 0.1430 | 0.5767 | 0.8812 | 0.8968 | 0.8779 | -0.2418 | [-0.2785, -0.2064] |
+| first_8 | 0.1728 | 0.6084 | 0.8310 | 0.9284 | 0.8618 | -0.2101 | [-0.2426, -0.1801] |
+| last_8 | 0.0732 | 0.5224 | 0.7807 | 0.8266 | 0.9121 | -0.2961 | [-0.3438, -0.2496] |
+| first_12 | 0.0375 | 0.4970 | 0.6709 | 0.7891 | 0.9326 | -0.3215 | [-0.3698, -0.2745] |
+| last_12 | 0.0158 | 0.4804 | 0.7011 | 0.7730 | 0.9648 | -0.3381 | [-0.3912, -0.2852] |
 
 ## Próby techniczne
 
