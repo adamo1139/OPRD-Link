@@ -29,7 +29,7 @@ def partition(model, rank, args, cuts=CUTS):
     if not model.is_last:
         model.lm_head = None
         decoder.norm = torch.nn.Identity()
-    elif args.objective == "link-top16":
+    elif args.objective in ("link-top16", "link-v2"):
         model.lm_head.opd_chunk_tokens = args.opd_logit_chunk
     elif args.objective != "link":
         patch_opd_head(model.lm_head, args.opd_logit_chunk, "power", args.power_alpha)
@@ -138,15 +138,20 @@ def schedule(batches, forward, allocate, progress):
 
 def stage_loss(model, mb, x, link, args, device):
     use_link = args.objective != "poweropd"
-    states, _, last, _ = capture(model, mb, device, inputs=x, retain_states=use_link)
+    v2 = args.objective == "link-v2"
+    states, aux, last, _ = capture(model, mb, device, inputs=x, retain_states=use_link, components=v2)
     loss = None
     stats = {}
     if use_link:
-        loss, stats = geometry_loss(states, mb, link, args, device, model.offset)
+        if v2:
+            from link_v2 import components
+            loss, stats = components(model, states, aux, mb, link, args, device)
+        else:
+            loss, stats = geometry_loss(states, mb, link, args, device, model.offset)
         stats["link_loss"] = loss.detach()
     if model.is_last and args.objective != "link":
         h, labels, old, teacher = response_inputs(last, mb)
-        if args.objective == "link-top16":
+        if args.objective in ("link-top16", "link-v2"):
             opd, logp = top16_loss(model.lm_head, h, labels, mb)
             stats["top16_kl"] = opd.detach()
             loss = loss + args.top16_weight * opd
@@ -170,13 +175,22 @@ def train_pipeline(model, seqs, link, args, device, progress):
     if args.objective != "poweropd":
         keys += ["link_loss"] + [
             q + "_" + k
-            for q in ("hidden", "delta")
+            for q in link.get("signals", ("hidden", "delta"))
             for k in ("global_distance", "channel_distance", "norm_error")
         ]
     if args.objective != "link":
-        keys.append("top16_kl" if args.objective == "link-top16" else "opd_surrogate")
+        keys.append("top16_kl" if args.objective in ("link-top16", "link-v2") else "opd_surrogate")
         keys += ["student_nll", "teacher_nll", "train_rollout_logp_abs_diff"]
+    if args.objective == "link-v2":
+        keys += ["hidden_weighted", "attention_weighted", "ffn_weighted",
+                 "embedding_mse", "embedding_weighted", "head_mse", "head_weighted"]
     sums = torch.zeros(len(keys), device=device)
+    if args.objective == "link-v2":
+        from link_v2 import endpoint
+        for k, v in endpoint(model, seqs, link, args, device).items():
+            sums[keys.index(k)] += v * tokens
+            if k.endswith("_weighted"):
+                sums[0] += v * tokens
 
     def forward(mb, x):
         y, loss, stats = stage_loss(model, mb, x, link, args, device)
@@ -217,7 +231,7 @@ def run_batch(model, seqs, link, args, device, progress, control):
         logs[0] = [(s["t_logp"], s.get("t_top16")) for s in seqs]
     dist.broadcast_object_list(logs, src=0, group=control)
     for s, (lp, scores) in zip(seqs, logs[0]):
-        if args.objective == "link-top16":
+        if args.objective in ("link-top16", "link-v2"):
             s["t_top16"] = scores
         s["t_logp"] = lp
     if use_link:
@@ -225,7 +239,7 @@ def run_batch(model, seqs, link, args, device, progress, control):
         layers = link["hidden"]["plan"].size(1)
         dim = link["hidden"]["rotation"].size(-1)
         for s in seqs:
-            shape = (2, layers, len(s["t_logp"]), dim)
+            shape = (len(link.get("signals", ("hidden", "delta"))), layers, len(s["t_logp"]), dim)
             z = s["z"].to(device) if rank == 0 else torch.empty(shape, device=device, dtype=torch.bfloat16)
             if z.shape != shape:
                 raise ValueError("Wrong target shape")

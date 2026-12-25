@@ -19,7 +19,7 @@ def worker(rank, store, path):
         "gloo", rank=rank, world_size=6, init_method="file://" + store, timeout=timedelta(seconds=45)
     )
     try:
-        for mode in ("link-top16", "link-poweropd", "link", "poweropd"):
+        for mode in ("link-v2", "link-top16", "link-poweropd", "link", "poweropd"):
             compare(rank, mode, path)
     except Exception:
         import traceback
@@ -94,18 +94,43 @@ def compare(rank, mode, path):
         )
         for i in range(15 if mode.startswith("link-") else 3)
     ]
-    if mode == "link-top16":
+    if mode in ("link-top16", "link-v2"):
         for seq in seqs:
             seq["top16"] = [torch.randperm(64)[:16].tolist() for _ in range(2)]
             seq["t_top16"] = torch.randn(2, 16).tolist()
+    if mode == "link-v2":
+        from link_v2 import components, endpoint
+        from unittest.mock import patch
+        args.seed = args.current_step = 1
+        args.hidden_weight, args.attention_weight, args.ffn_weight = 8., 6., 25.
+        args.embedding_weight = args.head_weight = 50.
+        args.relation_active, args.relation_anchors = 8, 8
+        args.teacher = "fixture"
+        link.update(signals=("hidden", "attention", "ffn"), attention=edge, ffn=edge,
+                    digest="test", vocab=list(range(64)))
+        for seq in seqs:
+            seq["z"] = torch.randn(3, 2, 2, 4)
+        ref.offset = 0
     pairs = pipeline.masters(stage)
-    stats = pipeline.train_pipeline(stage, seqs, link, args, "cpu", lambda *_: None)
     total = 0.0
+    def run():
+        return pipeline.train_pipeline(stage, seqs, link, args, "cpu", lambda *_: None)
+    if mode == "link-v2":
+        with patch("link_v2.fetch", side_effect=lambda url,digest,name,ids,n,device: torch.zeros(len(ids),n)):
+            stats = run()
+            for ref.offset, ref.is_last in [(0, False), (14, True)]:
+                total += sum(float(v) for k,v in endpoint(ref, seqs, link, args, "cpu").items() if k.endswith("_weighted"))
+            ref.offset = 0
+    else:
+        stats = run()
     for mb in pipeline.microbatches(seqs, args.micro_tokens, args.micro_sequences):
         loss = 0.0
-        if mode != "poweropd":
+        if mode == "link-v2":
+            states, aux, _, _ = pipeline.capture(ref, mb, "cpu", components=True)
+            loss = components(ref, states, aux, mb, link, args, "cpu")[0]
+        elif mode != "poweropd":
             loss = link_loss(ref, mb, link, "cpu", args)[0]
-        if mode == "link-top16":
+        if mode in ("link-top16", "link-v2"):
             last = pipeline.capture(ref, mb, "cpu")[2]
             h = response_inputs(last, mb)[0]
             ids = torch.tensor([r for seq in mb for r in seq["top16"]])
@@ -135,7 +160,7 @@ def compare(rank, mode, path):
         torch.testing.assert_close(
             grads[id(stage.get_parameter(name))], params[key].grad, atol=2e-5, rtol=2e-4, msg=key
         )
-    if mode == "link-top16" and rank == 5:
+    if mode in ("link-top16", "link-v2") and rank == 5:
         for param in (stage.lm_head.weight, stage.model.norm.weight):
             assert grads[id(param)].norm() > 0
     norm = pipeline.clip([m for _, m in pairs], 1.0)

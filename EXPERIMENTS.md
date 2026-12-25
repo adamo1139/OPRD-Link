@@ -862,3 +862,12 @@ Komórki dla każdej skali podają stosunek norm G/O oraz cos(G+O,O). Cos(G,O) p
 | 16/block | .0633 | .0887 / .9961 | .2660 / .9676 | .8868 / .7665 |
 | 16/routed | −.0509 | .0414 / .9991 | .1243 / .9923 | .4143 / .9211 |
 | 16/shared | .0052 | .1034 / .9947 | .3102 / .9553 | 1.0339 / .6972 |
+
+## v0.2 · Konfiguracja smoke, 25.12.2026
+
+Run15 i Instruktor z D7, adapter components.pt. Hidden 8, attention 6, lokalny FFN 25,
+Top16 1, embed_tokens i lm_head po 50. Delta wyłączona, stałe wagi na każdej
+głębokości. 1024 kotwice i do 2048 dodatkowych aktywnych ID na tabelę i krok.
+PP6, GBS 64, mikrobatche po 4, AdamW, 5 kroków rozgrzewki do 1e-5.
+Testy lokalne CPU obejmują porównanie PP6 z pełnym modelem i odcięcie gradientu
+lokalnego FFN. Trzy kroki na riggu bez zapisu wag oczekują na pomiar.

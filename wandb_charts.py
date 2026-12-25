@@ -25,9 +25,12 @@ class TrainingCharts:
             "logp_gap": ("Train vs rollout log probability", ["train/train_rollout_logp_abs_diff"]),
             "geometry": (
                 "Angular distance",
-                [f"train/{q}_{k}_distance" for q in ("hidden", "delta") for k in ("global", "channel")],
+                [f"train/{q}_{k}_distance" for q in ("hidden", "delta", "attention", "ffn") for k in ("global", "channel")],
             ),
             "norm": ("Squared log norm ratio", ["train/hidden_norm_error", "train/delta_norm_error"]),
+            "v2_terms": ("Weighted component losses", [f"train/{q}_weighted" for q in
+                ("hidden", "attention", "ffn", "embedding", "head")] + ["train/top16_kl"]),
+            "token_relations": ("Token relation MSE", ["train/embedding_mse", "train/head_mse"]),
             "grad_norm": ("Gradient norm", ["train/grad_norm"]),
             "allocation_retries": (
                 "Allocation retries per step (max across ranks)",

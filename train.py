@@ -120,7 +120,7 @@ class Rollouts:
         return seqs
 
     def batch(self):
-        return self.generate(self._next_prompts(self.args.prompts_per_step), top16=self.args.objective == "link-top16")
+        return self.generate(self._next_prompts(self.args.prompts_per_step), top16=self.args.objective in ("link-top16", "link-v2"))
 
 
 def kl_stats(seqs):
@@ -232,7 +232,12 @@ def main():
     p.add_argument("--student", required=True)
     p.add_argument("--link")
     p.add_argument("--parallel", choices=["fsdp2", "pp6"], default="fsdp2")
-    p.add_argument("--objective", choices=["link", "poweropd", "link-poweropd", "link-top16"], default="link")
+    p.add_argument("--objective", choices=["link", "poweropd", "link-poweropd", "link-top16", "link-v2"], default="link")
+    for term, default in [("hidden", 8.), ("attention", 6.), ("ffn", 25.), ("embedding", 50.), ("head", 50.)]:
+        p.add_argument(f"--{term}-weight", type=float, default=default)
+    p.add_argument("--relation-anchors", type=int, default=1024)
+    p.add_argument("--relation-active", type=int, default=2048)
+    p.add_argument("--warmup-steps", type=int)
     p.add_argument("--top16-weight", type=float, default=1.0)
     p.add_argument("--power-alpha", type=float, default=10.0)
     p.add_argument("--power-weight", type=float, default=1.0)
@@ -310,6 +315,15 @@ def main():
     p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
     pp = args.parallel == "pp6"
+    if args.warmup_steps is not None and args.warmup_steps < 0:
+        p.error("Invalid warmup steps")
+    if args.objective == "link-v2":
+        args.delta_weight = 0.
+        if args.relation_anchors < 2 or args.relation_active < 0 or any(
+            not 0 <= getattr(args, term + "_weight") < np.inf
+            for term in ("hidden", "attention", "ffn", "embedding", "head")
+        ):
+            p.error("Invalid v2 settings")
     if args.micro_sequences is None:
         args.micro_sequences = 8 if pp else 32
     if not pp and args.objective != "link":
@@ -382,7 +396,7 @@ def main():
     if pp and world != 6:
         p.error("PP6 requires six training processes")
     link = (
-        load_link(args.link, "student", device) if args.objective != "poweropd" else {"digest": "poweropd"}
+        load_link(args.link, "student", device, components=args.objective == "link-v2") if args.objective != "poweropd" else {"digest": "poweropd"}
     )
 
     def verify():
@@ -410,6 +424,12 @@ def main():
     from transformers import AutoTokenizer
 
     tok = AutoTokenizer.from_pretrained(args.student)
+    if args.objective == "link-v2":
+        link["vocab"] = sorted(set(tok.get_vocab().values()) - set(tok.all_special_ids))
+        if args.relation_anchors > len(link["vocab"]):
+            raise ValueError("Not enough shared token IDs")
+        log0(f"v2 H={args.hidden_weight} A={args.attention_weight} local_FFN={args.ffn_weight} "
+             f"embedding={args.embedding_weight} head={args.head_weight} delta=off")
     model = build_model(args, device)
     pairs = pipeline.masters(model) if pp else []
     params = [m for _, m in pairs] if pp else [p for p in model.parameters() if p.requires_grad]
@@ -419,8 +439,8 @@ def main():
         dist.all_reduce(total)
         n_train = int(total)
     log0(f"world {world}, trainable parameters {n_train / 1e9:.2f}B")
-    if args.objective == "link-top16":
-        log0(f"pp6 objective=link-top16, student support, reverse KL weight={args.top16_weight}, trainable LM head + final norm, frozen routers, digest={args.link_digest}")
+    if args.objective in ("link-top16", "link-v2"):
+        log0(f"pp6 objective={args.objective}, student support, reverse KL weight={args.top16_weight}, trainable LM head + final norm, frozen routers, digest={args.link_digest}")
     else:
         log0(
             f"{args.parallel} objective={args.objective}, frozen routers, alpha={args.power_alpha}, power_weight={args.power_weight}, digest={args.link_digest}"
@@ -432,7 +452,7 @@ def main():
     opt = torch.optim.AdamW(
         params, lr=args.lr, betas=(0.9, 0.999), weight_decay=args.weight_decay, foreach=False
     )
-    warm = int(args.warmup * args.steps)
+    warm = args.warmup_steps if args.warmup_steps is not None else int(args.warmup * args.steps)
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: lr_multiplier(s, warm, args.steps, args.lr_schedule)
     )
@@ -548,6 +568,7 @@ def main():
         if len(seqs) != args.global_batch_size:
             raise ValueError("Incomplete training batch")
         n_tok = sum(len(s["ids"]) - s["start"] for s in seqs)
+        args.current_step = step
         load.clear()
 
         def progress(k, count):

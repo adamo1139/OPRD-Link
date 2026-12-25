@@ -24,7 +24,7 @@ def microbatches(seqs, max_tokens, max_sequences):
     return out
 
 
-def capture(model, seqs, device, extras=False, *, inputs=None, retain_states=True):
+def capture(model, seqs, device, extras=False, *, inputs=None, retain_states=True, components=False):
     """Hooks only retain selected tokens. Delta is formed in FP32 before PCA."""
     width = max(len(s["ids"]) for s in seqs)
     ids = torch.zeros(len(seqs), width, dtype=torch.long)
@@ -71,6 +71,18 @@ def capture(model, seqs, device, extras=False, *, inputs=None, retain_states=Tru
                     lambda m, a, o, i=i: states.__setitem__(i, o[0] if isinstance(o, tuple) else o)
                 )
             )
+            if components:
+                # Index outside checkpointed calls to avoid changing saved tensors.
+                attn = getattr(layer, "attention", None)
+                if attn is None:
+                    attn = layer.self_attn
+                add(attn.register_forward_hook(
+                    lambda m, a, o, i=i: aux[i].__setitem__("attention", o[0] if isinstance(o, tuple) else o)
+                ))
+                add(layer.mlp.register_forward_pre_hook(
+                    lambda m, a, kw, i=i: aux[i].__setitem__("input", (a[0] if a else kw["hidden_states"]).detach()),
+                    with_kwargs=True,
+                ))
             if extras:
                 for key in ("attention", "self_attn", "mlp"):
                     module = getattr(layer, key, None)
@@ -90,6 +102,10 @@ def capture(model, seqs, device, extras=False, *, inputs=None, retain_states=Tru
     # are not repeated on backward, so saving indices in them breaks recomputation.
     for i in states:
         states[i] = take(states[i])
+    if components:
+        for entry in aux:
+            for k in entry:
+                entry[k] = take(entry[k])
     return states, aux, last, ids
 
 
@@ -104,12 +120,12 @@ def feature(states, i, q, aux=None):
     return h if q == "hidden" else h - states[i - 1].float()
 
 
-def targets_for(states, link):
+def targets_for(states, link, aux=None):
     return torch.stack(
         [
             torch.stack(
-                [project(feature(states, i, q), link[q], i).bfloat16() for i in range(len(states) - 1)]
+                [project(feature(states, i, q, aux), link[q], i).bfloat16() for i in range(len(states) - 1)]
             )
-            for q in SIGNALS
+            for q in link.get("signals", SIGNALS)
         ]
     )

@@ -33,10 +33,11 @@ def request(url, seqs, digest, targets=True):
                 s["t_top16"] = scores
             if targets:
                 layers, d = meta["shape"]
-                buf = bytearray(2 * layers * n * d * 2)
+                channels = meta.get("channels", 2)
+                buf = bytearray(channels * layers * n * d * 2)
                 if response.readinto(buf) != len(buf):
                     raise IOError("Truncated teacher payload")
-                s["z"] = torch.frombuffer(buf, dtype=torch.bfloat16).reshape(2, layers, n, d)
+                s["z"] = torch.frombuffer(buf, dtype=torch.bfloat16).reshape(channels, layers, n, d)
         if response.read(1):
             raise ValueError("Excess teacher payload")
     return seqs
@@ -53,9 +54,9 @@ def score(model, link, rows, device, budget, targets):
             ):
                 raise ValueError("Invalid student support")
     for batch in microbatches(rows, budget, 32):
-        states, _, last, ids = capture(model, batch, device, retain_states=targets)
+        states, aux, last, ids = capture(model, batch, device, extras=targets and "signals" in link, retain_states=targets)
         if targets:
-            z = targets_for(states, link).cpu()
+            z = targets_for(states, link, aux).cpu()
         # One host transfer for all sampled log probabilities in this microbatch.
         hidden, labels = [], []
         for b, s in enumerate(batch):
@@ -85,7 +86,7 @@ def score(model, link, rows, device, budget, targets):
             s["logp"] = lp[offset:stop].tolist()
             offset = stop
         del h, hidden
-        del last, states
+        del last, states, aux
 
 
 def server(port, model, link, device, budget):
@@ -98,6 +99,14 @@ def server(port, model, link, device, budget):
         def do_POST(self):
             try:
                 payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/relations" and "signals" in link and payload["digest"] == link["digest"]:
+                    from link_v2 import table, relation
+                    with torch.no_grad():
+                        matrix = relation(table(model, payload["name"]), payload["ids"], payload["n"]).cpu()
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(memoryview(matrix.numpy()).cast("B"))
+                    return
                 if self.path != "/score" or payload["digest"] != link["digest"]:
                     raise ValueError("Wrong endpoint or adapter")
                 rows = payload["seqs"]
@@ -105,7 +114,7 @@ def server(port, model, link, device, budget):
                 shape = list(link["hidden"]["basis"].shape[::2]) if payload["targets"] else None
                 header = (
                     json.dumps(
-                        dict(logp=[r["logp"] for r in rows], shape=shape, top16=[r.get("scores") for r in rows]),
+                        dict(logp=[r["logp"] for r in rows], shape=shape, channels=3 if "signals" in link else 2, top16=[r.get("scores") for r in rows]),
                         allow_nan=False,
                     ).encode()
                     + b"\n"
@@ -129,7 +138,8 @@ if __name__ == "__main__":
     p.add_argument("--link")
     p.add_argument("--port", type=int, default=30401)
     p.add_argument("--batch-tokens", type=int, default=2048)
+    p.add_argument("--components", action="store_true")
     a = p.parse_args()
-    link = load_link(a.link, "teacher", "cuda:0", a.teacher) if a.link else {"digest": "poweropd"}
+    link = load_link(a.link, "teacher", "cuda:0", a.teacher, components=a.components) if a.link else {"digest": "poweropd"}
     model = load_model(a.teacher, "cuda:0")
     server(a.port, model, link, "cuda:0", a.batch_tokens).serve_forever()

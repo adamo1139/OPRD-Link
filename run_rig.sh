@@ -27,8 +27,10 @@ ADAPTER=${LINK_ADAPTER:-$LINK_ROOT/adapter/link.pt}
 PARALLEL=${LINK_PARALLEL:-fsdp2}
 OBJECTIVE=${LINK_OBJECTIVE:-link}
 LINK_ARGS=(--link "$ADAPTER")
+TEACHER_ARGS=()
 if [[ "$MODE" == train ]]; then
   case "$PARALLEL/$OBJECTIVE" in
+    pp6/link-v2) TEACHER_ARGS=(--components) ;;
     pp6/poweropd) LINK_ARGS=() ;;
     pp6/link|pp6/link-top16|pp6/link-poweropd|fsdp2/link) ;;
     *) echo "Unsupported LINK_PARALLEL / LINK_OBJECTIVE" >&2; exit 2 ;;
@@ -119,7 +121,7 @@ if [[ "$MODE" == fit ]]; then
   exit 0
 fi
 CUDA_VISIBLE_DEVICES=1 "$PY" -u "$HERE/teacher_server.py" --teacher "$TEACHER" \
-  --port "$TEACHER_PORT" "${LINK_ARGS[@]}" --batch-tokens "${TEACHER_BATCH_TOKENS:-16384}" > "$OUT/teacher.log" 2>&1 &
+  --port "$TEACHER_PORT" "${LINK_ARGS[@]}" "${TEACHER_ARGS[@]}" --batch-tokens "${TEACHER_BATCH_TOKENS:-16384}" > "$OUT/teacher.log" 2>&1 &
 T_PID=$!
 until curl -sf -m 2 "http://127.0.0.1:$TEACHER_PORT/" >/dev/null; do
   kill -0 "$T_PID" || { tail -n 60 "$OUT/teacher.log"; exit 1; }

@@ -94,3 +94,32 @@ recomputes student logits with gradients, including the LM head and final
 norm from step one. Routers stay frozen. Both losses use the global response
 token count. W&B logs unweighted `train/top16_kl` and `train/link_loss`;
 sampled KL metrics still use full-vocabulary log probabilities.
+
+## OPRD-Link v0.2 (experimental PP6)
+
+Use the original student and teacher from D7. The launcher checks the
+shared vocabulary and both processes check checkpoint identities. Use
+D7 components.pt directly. No fit stage is needed for this pair.
+
+```bash
+LINK_PARALLEL=pp6 LINK_OBJECTIVE=link-v2 LINK_ADAPTER="$DIAG7/components.pt" \
+TEACHER_BATCH_TOKENS=4096 bash run_rig.sh train \
+  --steps 3 --global-batch-size 64 --samples 1 --micro-sequences 4 \
+  --lr 1e-5 --lr-schedule constant --warmup-steps 5 \
+  --hidden-weight 8 --attention-weight 6 --ffn-weight 25 --top16-weight 1 \
+  --embedding-weight 50 --head-weight 50 --relation-anchors 1024 --relation-active 2048 \
+  --eval-n 8 --eval-every 3 --no-checkpoints
+```
+
+All three smoke steps fall within warmup. Global hidden and attention
+use frozen D7 transports. The local FFN replays each tokenwise module on
+detached response inputs. Only the local term stops at its input. Delta is
+disabled. All blocks have the same coefficients. Top16 uses rollout support.
+Routers remain frozen. Each step samples fresh shared non-special anchors
+and up to 2048 additional distinct input or Top16 IDs per endpoint. The
+teacher returns cosine similarities between the combined set and anchors.
+Off-diagonal MSE contributes once per optimizer step per table. This adds
+two small requests and no PCA or OT fitting. The decoder loss is averaged
+over response tokens. Weighted endpoint losses are added separately.
+W&B shows weighted loss terms, raw relation errors and overall gradient norm.
+Router histograms include replay and checkpoint recomputation.
