@@ -12,10 +12,10 @@ class Covariance:
         self.mean = torch.zeros(layers, width, device=device)
         self.m2 = torch.zeros(layers, width, width, device=device)
 
-    def update(self, states, q):
+    def update(self, states, q, aux=None):
         # Merge centred batches instead of subtracting two large raw moments.
         for i in range(len(self.mean)):
-            x = feature(states, i, q)
+            x = feature(states, i, q, aux).to(self.mean.device)
             n = len(x)
             mu = x.mean(0)
             diff = mu - self.mean[i]
@@ -63,7 +63,9 @@ def normalize(m):
 
 
 class Side:
-    def __init__(self, model, device, bs, dim):
+    def __init__(self, model, device, bs, dim, signals=SIGNALS):
+        self.signals = signals
+        self.extra = any(q not in SIGNALS for q in signals)
         self.model = model
         self.device = device
         self.bs = bs
@@ -72,21 +74,21 @@ class Side:
 
     def prepare(self, fit, budget):
         moments = {
-            q: Covariance(len(self.layers), self.model.config.hidden_size, self.device) for q in SIGNALS
+            q: Covariance(len(self.layers), self.model.config.hidden_size, self.bs if self.extra else self.device) for q in self.signals
         }
         for step, batch in enumerate(microbatches(fit, budget, 32)):
             if step % 100 == 0:
                 print("Covariance batches", step, flush=True)
-            states, *_ = capture(self.model, batch, self.device)
-            for q in SIGNALS:
-                moments[q].update(states, q)
+            states, aux, *_ = capture(self.model, batch, self.device, extras=self.extra)
+            for q in self.signals:
+                moments[q].update(states, q, aux)
         self.pca = {}
         self.evr = {}
         self.weights = {}
         self.activity = {}
         self.sources = []
         self.routes = {}
-        for q in SIGNALS:
+        for q in self.signals:
             pca, self.evr[q] = moments.pop(q).finish(self.dim, self.bs)
             self.pca[q] = {k: v.to(self.device) for k, v in pca.items()}
             sig = []
@@ -99,12 +101,12 @@ class Side:
             self.activity[q] = {}
 
     def encode(self, batch, fit):
-        states, aux, _, _ = capture(self.model, batch, self.device, extras=fit)
+        states, aux, _, _ = capture(self.model, batch, self.device, extras=fit or self.extra)
         result = {}
-        for q in SIGNALS:
+        for q in self.signals:
             zs = []
             for i, a in enumerate(aux):
-                z = project(feature(states, i, q), self.pca[q], i)
+                z = project(feature(states, i, q, aux), self.pca[q], i)
                 zs.append(z)
                 if not fit:
                     continue
@@ -153,13 +155,13 @@ def affinity(m):
 
 
 @torch.no_grad()
-def calibrate(student, teacher, fit, val, identity, args):
+def calibrate(student, teacher, fit, val, identity, args, *, signals=SIGNALS):
     d = args.dim
     if not fit or not val or d < 1 or args.channel < 1 or d % args.channel:
         raise ValueError("Need fit/validation and dim divisible by channel")
     work = args.work_device
     sides = [
-        Side(model, dev, work, d)
+        Side(model, dev, work, d, signals)
         for model, dev in [(student, args.student_device), (teacher, args.teacher_device)]
     ]
     s, t = sides
@@ -167,21 +169,21 @@ def calibrate(student, teacher, fit, val, identity, args):
     for name, side in zip(("student", "teacher"), sides):
         print("PCA + weight signatures", name, flush=True)
         side.prepare(fit, args.batch_tokens)
-    cross = {q: torch.zeros(m * d, n * d, device=work) for q in SIGNALS}
-    energy = {q: [torch.zeros(depth, d, device=work) for depth in (m, n)] for q in SIGNALS}
+    cross = {q: torch.zeros(m * d, n * d, device=work) for q in signals}
+    energy = {q: [torch.zeros(depth, d, device=work) for depth in (m, n)] for q in signals}
 
     def pairs(rows, train):
         for mb in microbatches(rows, args.batch_tokens, 32):
             yield s.encode(mb, train), t.encode(mb, train)
 
     print("Matched projections and activation signatures", flush=True)
-    fit_cos = {q: torch.zeros(m * d, n * d, device=work) for q in SIGNALS}
+    fit_cos = {q: torch.zeros(m * d, n * d, device=work) for q in signals}
     fit_count = 0
     for step, (xs, ys) in enumerate(pairs(fit, True)):
         if step % 100 == 0:
             print("Projected batches", step, flush=True)
         fit_count += xs["hidden"].size(1)
-        for q in SIGNALS:
+        for q in signals:
             x, y = xs[q], ys[q]
             cross[q].addmm_(x.transpose(1, 2).reshape(m * d, -1), y.transpose(1, 2).reshape(n * d, -1).T)
             fit_cos[q].addmm_(
@@ -190,10 +192,10 @@ def calibrate(student, teacher, fit, val, identity, args):
             )
             energy[q][0] += x.square().sum(1)
             energy[q][1] += y.square().sum(1)
-    link = dict(version=VERSION, identity=identity, channel=args.channel)
+    link = dict(version=VERSION if signals == SIGNALS else "component-probe-1", identity=identity, channel=args.channel)
     report = {"student": s.report(), "teacher": t.report()}
     rotations = {}
-    for q in SIGNALS:
+    for q in signals:
         print("Procrustes + permutations", q, flush=True)
         mat = cross.pop(q).view(m, d, n, d).transpose(1, 2)
         es, et = energy[q]
@@ -221,16 +223,16 @@ def calibrate(student, teacher, fit, val, identity, args):
             teacher={k: v.cpu() for k, v in t.pca[q].items()},
         )
     print("Held-out agreement and transport", flush=True)
-    stats = {q: torch.zeros(3, m, n, device=work) for q in SIGNALS}
+    stats = {q: torch.zeros(3, m, n, device=work) for q in signals}
     count = 0
     for xs, ys in pairs(val, False):
         size = xs["hidden"].size(1)
-        for q in SIGNALS:
+        for q in signals:
             a = agreement(xs[q], ys[q], rotations[q])
             control = agreement(xs[q], ys[q].roll(max(1, size // 2), 1), rotations[q])
             stats[q] += torch.stack([a, control, a.square()]) * size
         count += size
-    for q in SIGNALS:
+    for q in signals:
         cos, null, sq = stats[q] / count
         std = (sq - cos.square()).clamp_min(0).sqrt()
         reliable = (cos - null - std).clamp_min(0)

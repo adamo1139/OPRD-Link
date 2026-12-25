@@ -93,7 +93,13 @@ def capture(model, seqs, device, extras=False, *, inputs=None, retain_states=Tru
     return states, aux, last, ids
 
 
-def feature(states, i, q):
+def feature(states, i, q, aux=None):
+    if q in ("attention", "ffn"):
+        layer = aux[i]
+        key = "mlp" if q == "ffn" else ("attention" if "attention" in layer else "self_attn")
+        return layer[key].float()
+    if q not in SIGNALS:
+        raise ValueError(f"Unknown signal {q}")
     h = states[i].float()
     return h if q == "hidden" else h - states[i - 1].float()
 

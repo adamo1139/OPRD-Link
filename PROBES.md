@@ -130,3 +130,53 @@ on calibration positions, using unit-length inputs for head_gain.
 Projection.json separately subtracts the hidden PCA component of the change
 before final RMSNorm and recomputes centered logit energy relative to Run15.
 This ratio can exceed one. Results are saved in results.md.
+
+## D7. Component probes on cached Run15 responses
+
+Run `python -u probe_components.py --download --out /tmp/components-01`
+with the original adapter directory available. Devices 1, 2, 3 and 4 host the
+teacher, Run15, Link50 and scratch tensors respectively. B runs first, then A
+and C. Only B needs Link50. The optional download uses the existing HF cache
+and checks the saved publication receipt when available. Model code must be
+trusted. All outputs go into a new directory. No serving process is required.
+
+* B uses up to 64 validation responses and their recorded positions. For each
+  attention and FFN module, natural = Link50 output minus Run15 output.
+  Fixed = Link50 output with the original Run15 module input minus Run15 output.
+  Input = natural minus fixed. Replay includes all prefix tokens and bypasses
+  differences in the normalization preceding each module. B.jsonl records
+  the cosine of attention and FFN changes and the norm of their sum divided by
+  the sum of norms, both pooled and per token. Zero vectors give zero by
+  convention. The three mode files average responses by layer in depth order.
+  Token tables use centered cosine Gram alignment and off-diagonal RMSE
+  on 1024 shared non-special IDs. No matching of individual experts is assumed.
+* A fits four separate PCA bases, alignments, channel permutations and
+  balanced plans for block outputs, block deltas, attention writes and
+  aggregate FFN writes. Fit and val default to the full saved splits. The
+  original activation and weight signature sources are retained for all four.
+  Validation contributes to plan selection. It is not an independent test.
+  plans.json contains all layers. A.json summarizes plan-weighted similarities,
+  mean explained variance, effective links and pairwise plan overlap.
+  Ceiling, room, coherence and negative gradient mass average the first
+  eight shuffled validation responses and all student layers equally.
+  edges.json gives those observations separately. components.pt has a
+  diagnostic format and is kept separate from the training adapter.
+* C uses Run15 and the teacher. Two disjoint batches alternate through the
+  shuffled short validation responses, four each, up to 256 total and 96
+  response tokens. All response tokens contribute. C.jsonl contains full
+  gradient norms and cosine matrices per batch and pooled by token count
+  for selected decoder matrices, excluding router weights and norms. Stability
+  is the cosine between batches. Null indicates a zero norm. Each geometric
+  objective has unit weight and a log-norm coefficient of 0.1. Top16 uses
+  reverse KL renormalized on the student's support at the preceding position.
+  Local attention and FFN differentiate only their own layer loss with respect
+  to that module's parameters, equivalent to detaching its input for untied
+  blocks. Global objectives include downstream paths. The endpoint comparison
+  uses the union of active IDs and anchors against the same anchors, with
+  gradients through both sides of the student's cosine Gram matrix. Head
+  gradients use FP32 outer products. Embedding and head are treated separately.
+  The two loss scales differ. Use `--stages C --reuse /tmp/components-01`
+  with a fresh output directory to repeat C without recalibration.
+
+settings.json records IDs and settings. results.md collects summaries. No
+optimizer step, generation or Łodyga evaluation occurs.

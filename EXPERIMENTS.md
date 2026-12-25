@@ -612,3 +612,18 @@ Każdy wariant przywraca wskazane części Run15 w L50. Embedding pozostaje z L5
 | PP6 Link + Top16, aow4fr0f | Krok 3 Link 1.01288, Top16 .60078, rollout 34.7 s, trening 52.8 s, sync 5.2 s, bez zapisu wag |
 
 PP6 używał 32 mikrobatchy po 8 sekwencji przy globalnym batchu 256. Próby na 8 promptach miały charakter techniczny. Czasy pochodzą z różnych batchy.
+
+## D7 · Rozdzielenie sygnałów, 25.12.2026
+
+Przygotowano `probe_components.py`. Wyniki pełnych modeli oczekują na pomiar.
+Źródłem są zapisane sekwencje Run15 z kalibracji Link 256D.
+
+| Próba | Modele i zakres domyślny | Pomiar |
+|---|---|---|
+| A | Run15 i Instruktor, cały fit i val, 8 odpowiedzi dla gradientów krawędzi | Hidden, delta, attention, FFN/MoE, osobne PCA i plany, EVR, cos, kontrola przesunięta, pokrycie planów, spójność gradientów |
+| B | Run15 i Link50, 64 odpowiedzi | Kosinus zmian attention i FFN, stosunek norm, wejścia naturalne i ustalone |
+| C | Run15 i Instruktor, 2 × 4 krótkie odpowiedzi, bloki 1, 8, 16 | Normy, macierze kosinusów i zgodność między batchami dla czterech sygnałów, Top16 i dwóch lokalnych gradientów |
+| Wejście i wyjście | 1024 kotwice słownika | CKA i RMSE relacji dla embed_tokens i lm_head w B, gradient relacji względem Top16 w C |
+
+Test techniczny CPU przeszedł na małych modelach Llama i Bailing MoE.
+Bez aktualizacji wag. Szczegóły protokołu w [PROBES.md](PROBES.md#d7-component-probes-on-cached-run15-responses).
