@@ -48,3 +48,44 @@ class PublishTest(unittest.TestCase):
             cleanup(run, digest)
             self.assertFalse(final.exists() or older.exists())
             self.assertTrue(other.exists() and roll.exists())
+
+    def test_paired_rolling_only(self):
+        import publish_v02 as pub
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp).resolve()
+            (run / "args.json").write_text(
+                json.dumps(
+                    dict(
+                        objective="link-v2",
+                        steps=100,
+                        global_batch_size=64,
+                        student="Run15",
+                    )
+                )
+            )
+            for folder in (run / "step_00100", run / "rolling/step_00100"):
+                folder.mkdir(parents=True)
+                (folder / "checkpoint_complete").touch()
+                (folder / WEIGHTS).write_bytes(b"same")
+            final = run / "step_00100" / WEIGHTS
+            roll = run / "rolling/step_00100" / WEIGHTS
+            with (
+                patch.object(pub, "PAIRED_RUN", run),
+                patch.object(pub, "summary", return_value="## Training diagnostics"),
+                patch.object(pub, "publish") as upload,
+                patch(
+                    "sys.argv", ["publish", "--nopca", "--publish", "--drop-rolling"]
+                ),
+            ):
+                upload.side_effect = ValueError
+                with self.assertRaises(ValueError):
+                    main()
+                self.assertTrue(roll.exists())
+                upload.side_effect = None
+                upload.return_value = file_hash(final)
+                main()
+                self.assertEqual(upload.call_args.args[2], pub.PAIRED_REPO)
+                self.assertIn("1.64", upload.call_args.args[3])
+                self.assertTrue(final.exists())
+                self.assertFalse(roll.exists())
