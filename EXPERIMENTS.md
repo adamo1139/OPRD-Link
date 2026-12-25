@@ -14,8 +14,9 @@
 | LP90 | L50 | PowerOPD α=10, PP6, świeży optimizer | 90 | 23040 | — |
 | LT370 | Run15 | Link + Top-16 OPD 1:1, PP6 | 370 | 94720 | qu4tbtlm |
 | V2-100 | Run15 | Link v0.2 + Top16, PP6 | 100 | 6400 | ypd97rot |
+| NoPCA-100 | Run15 | Link v0.2 bez PCA + Top16, PP6 | 100 | 6400 | 92zlz4qf |
 
-Global batch 256 (V2-100 ma 64), jedna odpowiedź na prompt, limit odpowiedzi 256 tokenów i całej sekwencji 2048. Po filtracji 15966 promptów treningowych i 199 ewaluacyjnych. AdamW, LR 1e-5 po rozgrzewce, bez decay LR, zamrożone routery. L50 miał trenowane embeddingi wejściowe, zamrożone final RMSNorm i LM head, 1837002 tokeny odpowiedzi. LT370 miał trenowane final RMSNorm i LM head. Top-16 wybierano z rozkładu ucznia i renormalizowano obie strony. Zapis wag BF16, routery FP32.
+Global batch 256 (V2-100 i NoPCA-100 mają 64), jedna odpowiedź na prompt, limit odpowiedzi 256 tokenów i całej sekwencji 2048. Po filtracji 15966 promptów treningowych i 199 ewaluacyjnych. AdamW, LR 1e-5 po rozgrzewce, bez decay LR, zamrożone routery. L50 miał trenowane embeddingi wejściowe, zamrożone final RMSNorm i LM head, 1837002 tokeny odpowiedzi. LT370 miał trenowane final RMSNorm i LM head. Top-16 wybierano z rozkładu ucznia i renormalizowano obie strony. Zapis wag BF16, routery FP32.
 
 ### Lokalizacja
 
@@ -32,6 +33,7 @@ Podstawą ścieżek na rigga jest `/media/nvme_2tb/maked/`. B oznacza katalog `p
 | LP90 | `L/runs/link50-poweropd-a10-pp6-20261224-224427/step_00090` |
 | LT370 | `L/runs/link-top16-370steps-20261225-014638/step_00370` |
 | V2-100 | `L/runs/link-v02-100steps-20261225-161211/step_00100` |
+| NoPCA-100 | `L/runs/link-nopca-100steps-20261225-181619/step_00100` |
 
 Skrypt publikacji to `publish_top16.py`. Repozytoria docelowe na HF są podane w skryptach publikacji. Potwierdzeniem uploadu jest lokalny `hf_verified.json`.
 
@@ -55,6 +57,7 @@ Pełne macierze planów są w `L/adapter/report.json`. Pozostałe pliki to `sequ
 | L50 | .88195 | — | .05591 | 35142 | 1.0220 | 1.0034 | 52.7 / 84.7 / 8.4 | 17.69 / 20.01 |
 | LT370 | 1.43013 | .47905 | .52305 | 40933 | .5070 | .4892 | 39.5 / 55.0 / 5.3 | 16.26 / 17.54 |
 | V2-100 | 59.75229 | .56841 | 2.03119 | 9951 | .6142 | .6021 | 10.1 / 25.7 / 5.3 | 16.31 / 17.36 |
+| NoPCA-100 | 55.08286 | .56562 | 2.00450 | 9683 | .5842 | .5666 | 10.1 / 26.1 / 5.3 | 16.31 / 17.46 |
 
 B250 końcowy cosine .95171. BP90 miał końcowe NLL ucznia .50273 i nauczyciela 1.03878. LT370 odpowiednio .46659 i .97326. Ostatnie kroki z tabeli miały 0 ponowień alokacji.
 
@@ -80,6 +83,7 @@ B250 końcowy cosine .95171. BP90 miał końcowe NLL ucznia .50273 i nauczyciela
 | 50 | 1.0497 | 1.0352 | 141.19 | 134.5 | 25.1 |
 | LT370 | .5147 | .4943 | 73.74 | 143.27 | 28.64 |
 | V2-100 | .6805 | .6555 | 99.27 | 145.88 | 31.66 |
+| NoPCA-100 | .6623 | .6378 | 97.09 | 146.59 | 32.66 |
 
 ## Łodyga / MT-Bench PL
 
@@ -94,6 +98,7 @@ B250 końcowy cosine .95171. BP90 miał końcowe NLL ucznia .50273 i nauczyciela
 | LP90 | 2.12 | 1.89, 2.18, 2.28 | .21 | 2.55 | 1.69 | 97 | 3.12 | 3.82 | 1.72 | 1.16 | .52 | 1.03 | 2.34 | 3.23 |
 | LT370 | 2.13 | 2.04, 2.11, 2.23 | .10 | 2.45 | 1.80 | 97 | 3.03 | 3.90 | 1.83 | .81 | .43 | .87 | 2.55 | 3.53 |
 | V2-100 | 1.55 | 1.54, 1.59, 1.53 | .03 | 1.75 | 1.35 | 96 | 2.50 | 2.53 | 1.22 | .94 | .27 | .92 | 1.55 | 2.43 |
+| NoPCA-100 | 1.64 | 1.53, 1.72, 1.65 | .10 | 1.74 | 1.53 | 95 | 2.62 | 2.58 | 1.67 | .79 | .23 | .90 | 1.64 | 2.62 |
 | LT370 T=.76 | 2.00 | 1.94–2.11 | — | 2.23 | 1.77 | 96 | 2.92 | 3.50 | 1.48 | 1.17 | .58 | .97 | 2.37 | 2.97 |
 | LT370 T=.90 | 1.97 | 1.78–2.17 | — | 2.27 | 1.67 | 94 | 3.10 | 3.72 | 1.07 | 1.04 | .42 | .72 | 2.32 | 3.40 |
 | LT370 T=1.05 | 1.92 | 1.87–1.95 | — | 2.15 | 1.69 | 95 | 3.12 | 3.27 | 1.37 | .85 | .58 | .88 | 2.12 | 3.13 |
@@ -903,3 +908,15 @@ Eval krok 3, n=8. K1 .55697, K3 .58278, KL/seq 79.3687, średnia długość 142.
 | 100 | 44.8877 | .28021 | .53349 | .60440 | .008793 | .27713 | .56841 | 2.03119 | 41.1 |
 
 V2-100 wykorzystał 100 × 64 = 6400 odpowiedzi, L50 wykorzystał 50 × 256 = 12800. Zmieniły się także funkcja straty i zakres trenowanych parametrów.
+
+## v0.2 bez PCA · 100 kroków, 25.12.2026
+
+[W&B 92zlz4qf](https://forge.coreweave.com/wandb/adamo1139-no/poziomka-oprd-link/runs/92zlz4qf). Start z Run15, bez etapu PowerOPD. Bazy 256D wyznaczono przez SVD kowariancji krzyżowej aktywacji każdej warstwy ze średnią po warstwach drugiego modelu. Ponownie dopasowano rotacje Prokrustesa, permutacje i plany transportu. Odległości dla obu wariantów pochodzą z różnych przestrzeni projekcji.
+
+| Krok | Link | Hidden global | Attention global | FFN global | Embed MSE | Head MSE | Top16 | Norma przed clip | Czas [s] |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 98 | 40.5458 | .23520 | .48974 | .53209 | .008828 | .27694 | .65335 | 2.11158 | 44.3 |
+| 99 | 41.2215 | .24147 | .49719 | .54103 | .008401 | .27550 | .63255 | 2.03531 | 45.6 |
+| 100 | 40.4113 | .23614 | .48880 | .52834 | .008717 | .27340 | .56562 | 2.00450 | 41.5 |
+
+Eval na 199 promptach. Łodyga, trzy przebiegi, zero pustych tur. Sonda nie wykryła pętli. Różnice względem V2-100 z zaokrąglonych średnich wyniosły +0.09 ogółem, −0.01 w T1 i +0.18 w T2.
