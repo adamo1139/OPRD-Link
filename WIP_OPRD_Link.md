@@ -226,3 +226,16 @@ Na ośmiu RTX 3090 Ti planujemy zachować jeden proces generacji, jeden nauczyci
 | Oddzielna ocena po odzyskaniu jakości | Budżet GPU, wariant OPD i progi zatrzymania |
 
 Poza v0.1 pozostają aktualizacje mapowania w trakcie treningu, wieloskalowe delty, osobne straty attention i MLP, wybielanie, nieliniowe adaptery oraz dobieranie warstw przez eksperymentalne podmiany aktywacji. Pierwszy przegląd powinien rozstrzygnąć, jak odróżnimy użyteczną lukę od niedopasowania, zanim koszt transportu utrwali tę decyzję na cały trening.
+
+## Plan v0.2 · 25 grudnia 2026
+
+Zachowujemy globalny nadzór nad stanami ukrytymi. Oddzielne zamrożone plany
+transportu obejmą wynik attention po projekcji wyjściowej oraz wynik FFN
+po agregacji ekspertów. Wariant lokalny FFN ograniczy propagację jego straty
+do parametrów tego modułu. Delta całego bloku pozostaje kontrolą eksperymentalną.
+Każdy z czterech sygnałów ma własne PCA, rotacje i permutacje kanałów.
+
+Dla wspólnego słownika planujemy osobne dopasowanie relacji kosinusowych
+między wierszami embed_tokens i między wierszami lm_head. Głowica będzie
+trenowalna. Sygnał OPD ma kontrolować rozkład wyjściowy. Dobór współczynników
+oraz wielkości partii pozostaje otwarty. D7 i D8 to pomiary diagnostyczne.

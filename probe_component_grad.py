@@ -19,9 +19,12 @@ def group(key):
     return "mlp" if key.startswith("mlp.") else "attention"
 
 
-def objectives(base, sl, row, target, teacher_logits, vocab, start):
+def objectives(
+    base, sl, row, target, teacher_logits, vocab, start, *, local_layers=None
+):
     h, aux, last, _ = capture(base, [row], device(base), extras=True)
     losses = {}
+    local = {}
     for q in CHANNELS:
         edge = sl[q]
         terms = []
@@ -32,13 +35,15 @@ def objectives(base, sl, row, target, teacher_logits, vocab, start):
         losses[q] = sum(terms)
         if q in CHANNELS[2:]:
             losses["local_" + q] = terms[0]
+            for i in local_layers or ():
+                local[i, "local_" + q] = terms[i - start]
     pos = range(row["start"], len(row["ids"]))
     logits = logits_at(base, last, pos).index_select(1, vocab)
     top, idx = logits.topk(16)
     losses["top16"] = kl(
         top.log_softmax(-1), teacher_logits.gather(1, idx).log_softmax(-1)
     ).sum()
-    return losses
+    return losses if local_layers is None else (losses, local)
 
 
 def accumulate(params, losses, acc, work):

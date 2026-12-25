@@ -180,3 +180,29 @@ trusted. All outputs go into a new directory. No serving process is required.
 
 settings.json records IDs and settings. results.md collects summaries. No
 optimizer step, generation or Łodyga evaluation occurs.
+
+## D8. Gradient noise on cached sequences
+
+Run `python -u probe_noise.py --reuse "$DIAG7" --out "$DIAG8"` with a fresh
+destination. D7 supplies components.pt. Only the teacher and Run15 are loaded.
+D8 samples 128 validation records without replacement and uses all response
+positions. Decoder objectives and groups follow D7C. This excludes the separate
+token table probe. The same coordinates are used for every response and loss.
+Within each matrix of N entries a uniform sample of k entries is scaled by
+sqrt(N/k) to estimate inner products. Ratios and cosines remain approximate.
+CPU storage for samples is 128 × 7 × 8192 × 4 bytes per full-size matrix.
+Only settings, metrics and summaries are written.
+
+For response i let s_i be the gradient summed over its L_i response tokens.
+The pooled gradient is g = sum(s_i)/sum(L_i). Estimate squared signal by the
+mean inner product over distinct response pairs divided by mean(L)^2.
+Estimate noise by sum(||s_i - L_i g||²) / ((n-1) mean(L)^2), a linearized
+estimate for the token-weighted mean. GNS is noise divided by signal in
+response units. Nonpositive signal gives null. This is a local proxy for a
+batch scale, not a measured optimum for AdamW or pipeline throughput.
+
+Each shuffle pairs disjoint batches and measures cosine of summed gradients.
+Partitions reuse the same data. The 10th and 90th percentiles in noise.json
+describe pair dispersion, not independent confidence bounds. results.md also
+contains the pooled cross-objective cosine matrices. Zero gradient paths have
+undefined cosine. Compare groups separately, especially routed experts.

@@ -681,3 +681,12 @@ Kolejność w komórkach to norma gradientu, cos z Top16 i cos między dwiema pa
 | 16 block | 0.00999 / -0.024 / 0.377 | 0.02250 / -0.008 / 0.533 | 0.04653 / 0.000 / 0.686 | 0.01994 / -0.037 / 0.433 | 0.82371 / 1.000 / 0.076 | 0.04653 / 0.000 / 0.686 | 0.01796 / -0.012 / 0.418 |
 | 16 shared | 0.00531 / 0.005 / 0.154 | 0.01337 / -0.002 / 0.409 | — | 0.01705 / -0.025 / 0.440 | 0.57773 / 1.000 / 0.082 | — | 0.01705 / -0.025 / 0.440 |
 | 16 routed | 0.00192 / 0.062 / 0.124 | 0.00482 / 0.036 / 0.280 | — | 0.00565 / 0.028 / 0.249 | 0.45546 / 1.000 / 0.029 | — | 0.00565 / 0.028 / 0.249 |
+
+## D8 · Skala szumu gradientu, 25.12.2026
+
+Przygotowano pomiar na Run15 i adapterze D7. Wyniki pełnych modeli oczekują na pomiar.
+Losowanie 128 odpowiedzi z 820 rekordów val, bez ograniczenia do krótkich odpowiedzi.
+Bloki 1, 8, 16, grupy attention, dense MLP, shared i routed. Siedem sygnałów
+jak w D7C dla dekodera. Po 16 podziałów dla GBS 1, 2, 4, 8, 16, 32, 64.
+Do 8192 współrzędnych na macierz. Kontrola CPU przy pełnych współrzędnych
+odtworzyła normy i zgodność D7C na małych modelach Llama oraz Bailing MoE.
