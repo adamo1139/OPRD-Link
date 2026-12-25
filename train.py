@@ -294,6 +294,7 @@ def main():
     p.add_argument("--attn", default="sdpa")
     p.add_argument("--eval-every", type=int, default=15)
     p.add_argument("--eval-n", type=int, default=200)
+    p.add_argument("--no-checkpoints", action="store_true", help="Pomin wszystkie eksporty wag, w tym rolling i ostatni krok.")
     p.add_argument("--save-every", type=int, default=90, help="Stale eksporty HF; dodatkowo ostatni krok.")
     p.add_argument(
         "--rolling-save-every", type=int, default=15, help="Zastepowany checkpoint samych wag; 0 = wylacz."
@@ -635,6 +636,8 @@ def main():
             record(m)
         if step % args.eval_every == 0 or step == args.steps:
             evaluate(step)
+        if args.no_checkpoints:
+            continue
         if args.rolling_save_every and step % args.rolling_save_every == 0:
             rolling = out / "rolling"
             export_hf(model, rolling / f".step_{step:05d}.tmp", args.student, control if pp else None)
