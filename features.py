@@ -24,7 +24,7 @@ def microbatches(seqs, max_tokens, max_sequences):
     return out
 
 
-def capture(model, seqs, device, extras=False, *, inputs=None, retain_states=True, components=False):
+def capture(model, seqs, device, extras=False, *, inputs=None, retain_states=True, components=False, mid_residual=False):
     """Hooks only retain selected tokens. Delta is formed in FP32 before PCA."""
     width = max(len(s["ids"]) for s in seqs)
     ids = torch.zeros(len(seqs), width, dtype=torch.long)
@@ -71,6 +71,12 @@ def capture(model, seqs, device, extras=False, *, inputs=None, retain_states=Tru
                     lambda m, a, o, i=i: states.__setitem__(i, o[0] if isinstance(o, tuple) else o)
                 )
             )
+            if mid_residual:
+                norm = getattr(layer, "post_attention_layernorm", None)
+                if norm is not None:
+                    def record_mid(m, args, kwargs, i=i):
+                        aux[i]["mid"] = take(args[0] if args else kwargs["hidden_states"])
+                    add(norm.register_forward_pre_hook(record_mid, with_kwargs=True))
             if components:
                 # Index outside checkpointed calls to avoid changing saved tensors.
                 attn = getattr(layer, "attention", None)

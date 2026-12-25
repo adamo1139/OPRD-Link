@@ -216,3 +216,58 @@ attention matrices for attention, and dense, shared and routed matrices for
 local FFN. Use `--weights H A LOCAL_FFN` for one custom comparison.
 The calculation uses the pooled Gram matrix. It excludes the token tables,
 optimizer, clipping and batch variability. It does not estimate quality.
+
+## D9–D11 · Full-width relational probes
+
+Run from the repo with the trainer Python and idle GPUs. No services,
+optimizer, new sampling or D7 adapter required.
+
+```bash
+ROOT=/media/nvme_2tb/maked/poziomka_link
+DIAG="$ROOT/diagnostics-v03-$(date +%Y%m%d-%H%M%S)"
+/media/nvme_2tb/maked/poziomka_oprd_bridge/.venv-train/bin/python -u probe_v03.py \
+  --adapter "$ROOT/adapter" --out "$DIAG" --devices cuda:1 cuda:2 \
+  --center 256 --bank 32 --anchors 128 --plan 32 --responses 64 \
+  --blocks 1 8 16 --coordinates 8192
+cat "$DIAG/results.md"
+```
+
+Optional `--compare /path/to/step_00100 --compare-device cuda:3` adds a
+second same-architecture student to D9 only. It recomputes that model's
+reference features using the same token positions and reuses Run15 plans.
+The comparison uses fixed Run15 continuations. Only Run15 is on policy.
+Override the four short OOD sets via `--tasks` using a JSON object mapping
+domain names to lists of [prompt, reference answer] pairs.
+
+* D9 uses disjoint conversations for means, frozen anchors, depth fitting and
+  validation. All response positions are included. With default settings,
+  the 1024 most common token IDs receive a conditional mean shrunk toward
+  the site mean by eight pseudo-observations. Other IDs use the site mean.
+  Within computes the upper triangle of the centered cosine Gram in one
+  response. Raw and conditional use centered and token-conditioned cosine
+  against fixed token anchors. Pool sizes 4, 16, 64 and 0 (whole response)
+  average conditional vectors before normalization. Multi averages the five
+  MSEs including individual tokens. This bank stays frozen for the probes.
+* Each term chooses a hard contiguous depth partition by dynamic programming.
+  State terms use interval endpoints. Attention and FFN separately sum the
+  changes in conditional anchor similarities over each interval. Post-attention
+  residuals come from the input to post_attention_layernorm when available,
+  otherwise from additive attention. Sites have their own reference vectors.
+  FFN includes the entire MoE contribution. Gradients propagate upstream.
+* In results.md, Fit MSE evaluates fitted boundaries on held-out examples,
+  Uniform uses equal-depth rounding, Shifted permutes reference columns
+  (pair entries for within). Compare columns within a term. Alignment JSON
+  stores per-response rows in that order plus cosine. Linear CKA and top-10
+  anchor overlap are scalar controls using raw boundaries, skipping singleton
+  responses. CKA includes the diagonal and can be inflated on short sequences.
+* D10 uses token-weighted response gradients. Power uses alpha 10 with
+  recomputed Run15 log probabilities. Top16 uses recomputed student support.
+  Sketches, GNS and disjoint batch stability follow D8. Undefined estimates
+  are printed as dashes. GNS is conditional on the fixed bank and plans.
+* D11 compares pooled Run15 gradients against the forward KL (teacher to
+  student) and reference NLL gradients for each OOD set on identical sampled
+  weight coordinates. Positive cosine predicts a local descent direction
+  for that parameter group. Source even/odd splits in gradients.json check
+  sensitivity to the sampled responses. This estimates first-order transfer,
+  not an AdamW step or a benchmark score. There are only six references per
+  default domain. Settings, reference positions and partitions are saved.
