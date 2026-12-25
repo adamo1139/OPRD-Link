@@ -14,6 +14,7 @@ ROOT = Path("/media/nvme_2tb/maked/poziomka_link/runs")
 RUN = ROOT / "link50-poweropd-a10-pp6-20261224-224427"
 LINK = ROOT / "link-256d-50steps-20261224-190203" / "step_00050"
 REPO = "RockTheBoat/poziomka-instruct-OPRD-Link50-PowerOPD-a10-90"
+LINK_REPO = "RockTheBoat/poziomka-instruct-OPRD-Link-256d-50"
 WEIGHTS = "model.safetensors"
 
 
@@ -108,6 +109,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--publish", action="store_true")
     parser.add_argument("--cleanup", action="store_true")
+    parser.add_argument(
+        "--include-link",
+        action="store_true",
+        help="Also publish Link-50 and include it in cleanup",
+    )
     args = parser.parse_args()
     if args.cleanup and not args.publish:
         parser.error("--cleanup requires --publish")
@@ -120,16 +126,78 @@ def main():
     ) != ("poweropd", 90, 10, LINK):
         raise ValueError("Unexpected recovery run")
     folder = RUN / "step_00090"
-    card = recovery_card(RUN)
+    original = json.loads((LINK.parent / "args.json").read_text())
+    base = Path(original["student"])
+    digest = publish(
+        folder,
+        LINK if (LINK / WEIGHTS).exists() else base,
+        REPO,
+        recovery_card(RUN),
+        args.publish,
+    )
+    if args.include_link:
+        if original["steps"] != 50 or original.get("objective", "link") != "link":
+            raise ValueError("Unexpected Link run")
+        card = (
+            summary(LINK.parent)
+            .replace(
+                "Conversational quality remains unverified pending [Łodyga](https://github.com/adamo1139/lodyga) evaluation.",
+                "",
+            )
+            .replace(
+                "## Training diagnostics",
+                f"""## Experimental checkpoint before recovery
+
+This is the intermediate representation-only checkpoint. On [Łodyga (MT-Bench PL)](https://github.com/adamo1139/lodyga),
+the mean dropped from 2.25 for Run15 to **1.07** (0.96, 1.10, 1.16).
+Turn 1 averaged 1.31 and turn 2 averaged 0.84. Responses were often fluent
+but generic and missed instructions. Mathematics scored 0.28 and coding 0.15.
+Use this checkpoint for studying representation transfer. The subsequent
+[90-step PowerOPD recovery](https://huggingface.co/{REPO}) scored 2.12.
+
+## Training diagnostics""",
+            )
+        )
+        link_digest = publish(LINK, base, LINK_REPO, card, args.publish)
+    if args.cleanup:
+        remove_weights(RUN / "rolling" / folder.name, digest)
+        remove_weights(folder, digest)
+        if args.include_link:
+            remove_weights(LINK.parent / "rolling" / LINK.name, link_digest)
+            remove_weights(LINK, link_digest)
+        elif (LINK / WEIGHTS).exists():
+            remove_weights(
+                LINK.parent / "rolling" / LINK.name, file_hash(LINK / WEIGHTS)
+            )
+
+
+def publish(folder, reference, repo, card, enabled):
+    receipt = folder.parent / "hf_verified.json"
+    local = (folder / WEIGHTS).is_file()
     print(card, flush=True)
-    verify(folder, LINK)
-    digest = file_hash(folder / WEIGHTS)
-    print("Local SHA-256", digest, flush=True)
-    if not args.publish:
-        return
+    if local:
+        verify(folder, reference)
+        digest = file_hash(folder / WEIGHTS)
+    else:
+        digest = json.loads(receipt.read_text())["sha256"]
+    if not enabled:
+        return digest
     api = HfApi()
-    api.create_repo(REPO, private=False, exist_ok=True)
-    info = api.model_info(REPO)
+    if not local:
+        saved = json.loads(receipt.read_text())
+        revision = saved["url"].split("/")[-1]
+        if saved["url"] != f"https://huggingface.co/{repo}/tree/{revision}":
+            raise ValueError("Wrong upload receipt")
+        verify_remote(
+            api.model_info(repo, revision=revision, files_metadata=True),
+            folder,
+            digest,
+            card,
+        )
+        print("Reverified", saved["url"])
+        return digest
+    api.create_repo(repo, private=False, exist_ok=True)
+    info = api.model_info(repo)
     if info.private:
         raise ValueError("Expected a public repository")
     if any(f.rfilename != ".gitattributes" for f in info.siblings or []):
@@ -145,22 +213,17 @@ def main():
             CommitOperationAdd(path_in_repo="README.md", path_or_fileobj=card.encode())
         )
         revision = api.create_commit(
-            repo_id=REPO,
+            repo_id=repo,
             operations=ops,
             parent_commit=info.sha,
-            commit_message="Publish Link-50 after 90 PowerOPD recovery steps",
+            commit_message=f"Publish {repo}",
         ).oid
-    remote = api.model_info(REPO, revision=revision, files_metadata=True)
+    remote = api.model_info(repo, revision=revision, files_metadata=True)
     verify_remote(remote, folder, digest, card)
-    url = f"https://huggingface.co/{REPO}/tree/{revision}"
-    (RUN / "hf_verified.json").write_text(
-        json.dumps(dict(url=url, sha256=digest), indent=2)
-    )
+    url = f"https://huggingface.co/{repo}/tree/{revision}"
+    receipt.write_text(json.dumps(dict(url=url, sha256=digest), indent=2))
     print("Verified", url, flush=True)
-    if args.cleanup:
-        remove_weights(RUN / "rolling" / folder.name, digest)
-        remove_weights(LINK.parent / "rolling" / LINK.name, file_hash(LINK / WEIGHTS))
-        remove_weights(folder, digest)
+    return digest
 
 
 if __name__ == "__main__":
