@@ -271,3 +271,42 @@ domain names to lists of [prompt, reference answer] pairs.
   sensitivity to the sampled responses. This estimates first-order transfer,
   not an AdamW step or a benchmark score. There are only six references per
   default domain. Settings, reference positions and partitions are saved.
+
+## D12–D15 · Transfer and reversible step
+
+Run from the repo with the D9 directory and its original adapter available.
+
+```bash
+python -u probe_transfer.py --d9 "$DIAG9" --out "$DIAG12" --devices cuda:1 cuda:2 --svd-device cuda:3 --batch 16 --lr 5e-6 --weight 0.1
+```
+
+D9 supplies source IDs, partitions, anchor positions and original OOD rows.
+Rebuild means and anchor vectors from frozen models. Append block 5 after
+the original blocks to preserve sampled coordinate order. Each domain has
+32 additional dev prompts and 16 test prompts with distinct inputs but shared
+templates. Treat bootstrap intervals as conditional on these short references.
+
+* D12 sums full attention matrix gradients in FP32 before SVD, separately
+  for raw, conditional, pool0, attention, Power and Top16. Energy fractions
+  use squared singular values. Remove k directions per source matrix, then
+  concatenate matrices for cosine with unmodified target gradients. Compare
+  full k=0 with sampled k=0. See spectrum.json.
+* D13 compares global backward with fixed nonoverlapping groups of 4, 2 and
+  1 blocks (@4, @2, @1) on five anchor objectives. Truncate at group inputs
+  including the incoming term of attention flow. Blocks 8 and 16 end windows.
+  Power and Top16 remain global. D13 and D14 use D10 coordinate sketches.
+* D14 uses raw depth boundaries for all six response Gram losses. G is
+  cosine similarity of uncentered states. Compare G, double-centered C,
+  spectral powers of C/T + 0.0001 I, row KL without diagonal at temperature
+  0.1, and half squared distance of unit Frobenius C (1 − CKA for nonzero
+  C). Singleton responses contribute zero. Spectral VJP uses divided
+  differences with the derivative at the midpoint for near ties.
+* D15 selects one D13 and one D14 objective by mean dev gradient cosine
+  over blocks, domains and both metrics. Compare each alone, Power alone,
+  and Power + weight × objective. Use the first batch responses of D9.
+  Per-response backward with FP32 CPU accumulation, frozen routers, clip 1,
+  fresh AdamW, epsilon 1e-8, zero decay. Restore and verify weights after
+  each candidate. BF16 rounding and a single update limit sensitivity.
+  Negative test deltas indicate lower teacher-to-student KL or reference
+  NLL. baseline.json and steps.json store per-response means in that order.
+  No checkpoint, generation or optimizer state is saved.
