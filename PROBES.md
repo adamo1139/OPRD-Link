@@ -82,3 +82,29 @@ The weights.jsonl records include matrix and aggregate results. The ratio is
 the Link norm divided by the weighted OPD norm. cos_opd_xK compares OPD
 with OPD + K times Link. This local calculation cannot predict AdamW updates
 or the generalization of a new run.
+
+## Frozen Link-50 readout
+
+Run `probe_readout.py --download --fit 256 --cal 128 --positions 32 --out /tmp/readout-50`.
+Use a fresh output directory. The script prefers local step 50, then rolling
+step 50, then the public Link-50 archive if requested. It stores any download
+in the Link project HF cache and checks the local upload receipt if available.
+Only use trusted checkpoints, as the script executes their custom model code.
+
+Fit maps Link-50 to Run15 after final normalization, immediately before the
+language head. Rotation is orthogonal Procrustes without rescaling. Shift
+matches means only. Centered matches both means and centered orientation.
+Last replaces the final decoder block with its Run15 counterpart in memory.
+Embed supplies the original embedding vectors. Both combines those changes.
+Head and final norm weights must agree between students at loaded precision.
+
+All scores are at predictor positions t-1 for token t. The map uses the fit
+split of the old adapter and excludes identical evaluation prompts. Neither
+split is guaranteed unseen during distillation. Each response contributes
+one mean. Base KL is KL(Run15 || variant), teacher KL is KL(teacher || variant),
+reverse KL is KL(variant || teacher), in nats. Logit drift is centered RMS
+difference from Run15. Hidden cosine is relative to Run15, pre_cos before
+final normalization. No free generation or model parameter updates occur.
+Lower base KL alone only shows recovery of the original distribution.
+Inspect teacher KL and reference NLL separately, then test promising changes
+on generated answers. Calibration NLL favors Run15 by construction.
