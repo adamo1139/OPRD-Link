@@ -836,3 +836,29 @@ Zera L–M wynikają z rozłącznych zbiorów parametrów. Wartości zaokrąglon
 | 16 | 99,0% | 44,7% |
 
 Udział kwadratu normy po projekcji ortogonalnej poza przestrzeń wskazanych gradientów. Obliczono jako 1 − cᵀG⁻¹c z powyższych zaokrąglonych kosinusów. G jest macierzą kosinusów predyktorów, c zawiera kosinusy z przewidywanym gradientem.
+
+### D8 · Wspólna strata dekodera
+
+`probe_mix.py`, rewizja d99f38d. G oznacza ważoną sumę gradientów hidden, attention i lokalnego FFN. O oznacza gradient Top16. Dla każdej grupy użyto gradientów zsumowanych po 128 odpowiedziach. Pomiar pomija relacyjne straty tabel tokenów, clipping i AdamW.
+
+| Skala | Hidden | Attention | Lokalny FFN | Top16 |
+|---|---:|---:|---:|---:|
+| 0,1 | 0.85801 | 0.64958 | 2.4858 | 1 |
+| 0,3 | 2.574 | 1.9487 | 7.4575 | 1 |
+| 1 | 8.5801 | 6.4958 | 24.858 | 1 |
+
+Komórki dla każdej skali podają stosunek norm G/O oraz cos(G+O,O). Cos(G,O) pozostaje stały przy wspólnym dodatnim mnożniku.
+
+| Grupa | cos(G,O) | 0,1 | 0,3 | 1 |
+|---|---:|---:|---:|---:|
+| 01/attention | .2984 | .7862 / .8546 | 2.3585 / .6035 | 7.8617 / .4073 |
+| 01/block | .2876 | .7739 / .8551 | 2.3216 / .6000 | 7.7387 / .3990 |
+| 01/mlp | .1330 | .6118 / .8722 | 1.8353 / .5645 | 6.1177 / .2866 |
+| 08/attention | .4269 | .2026 / .9861 | .6078 / .9165 | 2.0259 / .7133 |
+| 08/block | .3541 | .2108 / .9836 | .6323 / .9004 | 2.1078 / .6632 |
+| 08/routed | .1172 | .1056 / .9947 | .3169 / .9569 | 1.0563 / .7310 |
+| 08/shared | .2065 | .3127 / .9611 | .9381 / .7927 | 3.1271 / .4737 |
+| 16/attention | .3498 | .0675 / .9981 | .2025 / .9847 | .6751 / .8903 |
+| 16/block | .0633 | .0887 / .9961 | .2660 / .9676 | .8868 / .7665 |
+| 16/routed | −.0509 | .0414 / .9991 | .1243 / .9923 | .4143 / .9211 |
+| 16/shared | .0052 | .1034 / .9947 | .3102 / .9553 | 1.0339 / .6972 |
