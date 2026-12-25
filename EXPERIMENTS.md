@@ -870,4 +870,20 @@ Top16 1, embed_tokens i lm_head po 50. Delta wyłączona, stałe wagi na każdej
 głębokości. 1024 kotwice i do 2048 dodatkowych aktywnych ID na tabelę i krok.
 PP6, GBS 64, mikrobatche po 4, AdamW, 5 kroków rozgrzewki do 1e-5.
 Testy lokalne CPU obejmują porównanie PP6 z pełnym modelem i odcięcie gradientu
-lokalnego FFN. Trzy kroki na riggu bez zapisu wag oczekują na pomiar.
+lokalnego FFN. Trzy kroki na riggu ukończone bez zapisu wag.
+
+[W&B olh95fg5](https://forge.coreweave.com/wandb/adamo1139-no/poziomka-oprd-link/runs/olh95fg5), smoke-link-v02-20261225-155348. 192 odpowiedzi, 28 940 tokenów. Wszystkie kroki w warmupie.
+
+| Krok | LR | Loss | Link | H × 8 | A × 6 | FFN × 25 | Embed × 50 | Head × 50 | Top16 | Norma przed clip | K1 | K3 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 2e-6 | 64.73584 | 49.53504 | 5.96236 | 7.71914 | 35.85354 | .45108 | 14.10725 | .64246 | 4.52091 | .69258 | .69886 |
+| 2 | 4e-6 | 64.68202 | 49.61724 | 5.96480 | 7.74858 | 35.90387 | .47029 | 13.97726 | .61723 | 4.66831 | .68331 | .68035 |
+| 3 | 6e-6 | 64.37847 | 49.04771 | 5.88542 | 7.69048 | 35.47181 | .46753 | 14.20089 | .66233 | 4.67698 | .69742 | .67652 |
+
+| Krok | Tokeny | Embed MSE | Head MSE | Rollout z nauczycielem [s] | Trening [s] | Sync [s] | Suma [s] | Peak allocated / reserved [GiB] | Retries |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 10043 | .009022 | .282145 | 11.6 | 33.2 | 5.6 | 50.4 | 15.13 / 15.72 | 0 |
+| 2 | 9690 | .009406 | .279545 | 11.6 | 30.6 | 5.3 | 47.5 | 16.64 / 17.45 | 0 |
+| 3 | 9207 | .009351 | .284018 | 10.8 | 28.3 | 5.3 | 44.4 | 16.46 / 17.45 | 0 |
+
+Eval krok 3, n=8. K1 .55697, K3 .58278, KL/seq 79.3687, średnia długość 142.5, obcięte 25%. Po synchronizacji W&B powłoka zgłosiła zakończenie SGLanga podczas cleanup.
