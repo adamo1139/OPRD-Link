@@ -929,3 +929,53 @@ Eval na 199 promptach. Łodyga, trzy przebiegi, zero pustych tur. Sonda nie wykr
 ## P90 · PowerOPD bezpośrednio z Run15, 25.12.2026
 
 [W&B 0dsl7qwo](https://forge.coreweave.com/wandb/adamo1139-no/poziomka-opd-repair/runs/0dsl7qwo). Bez wcześniejszego etapu OPRD. Ewaluacja KL na 199 promptach. NLL ucznia i nauczyciela w kroku 90 wyniosły .48931 i 1.03277. Trzy przebiegi Łodygi dotyczą jednego checkpointu. Różnice względem Run15 z zaokrąglonych średnich wyniosły +0.02 ogółem, +0.18 w T1 i −0.14 w T2.
+
+## D9–D11 · 25.12.2026 · geometria relacyjna
+
+Katalog na riggu `L/diagnostics-v03-20261225-230836`, skrypt `probe_v03.py` z 6d21174. D9 porównuje Run15 i NoPCA-100 na ustalonych odpowiedziach. N=64 dla cal_val, po 6 dla każdej domeny. Plan wyznaczono na Run15. Oba modele mają osobno przeliczone średnie i anchory na tych samych pozycjach.
+
+| D9 cal_val | MSE Run15 | Uniform Run15 | Shifted Run15 | MSE NoPCA | Cos Run15 | Cos NoPCA |
+|---|---:|---:|---:|---:|---:|---:|
+| within | .011841 | .017962 | .039795 | .010448 | .82710 | .86660 |
+| raw | .0092893 | .011537 | .021649 | .0078405 | .62738 | .70978 |
+| conditional | .0056283 | .0064261 | .009217 | .0051274 | .50716 | .59934 |
+| attention | .0056185 | .0060055 | .0076266 | .0052230 | .12419 | .17058 |
+| ffn | .0050777 | .0060832 | .0050666 | .0046635 | .081834 | .12117 |
+| pool4 | .0058315 | .0067895 | .010393 | .0054538 | .55034 | .64647 |
+| pool16 | .0072929 | .008686 | .013516 | .0066430 | .57648 | .67507 |
+| pool64 | .0089590 | .010807 | .017091 | .0077420 | .59774 | .70188 |
+| pool0 | .010095 | .012258 | .019420 | .0084718 | .60863 | .71029 |
+
+| D9 | CKA Run15 | CKA NoPCA | Top10 Run15 | Top10 NoPCA |
+|---|---:|---:|---:|---:|
+| cal_val | .75310 | .81782 | .49096 | .55102 |
+| math | .77411 | .83178 | .39229 | .45297 |
+| code | .79010 | .80499 | .41017 | .44525 |
+| chat | .84761 | .86793 | .51154 | .55833 |
+| logic | .85341 | .86226 | .49129 | .53675 |
+
+D10–D11 dotyczą tylko Run15. Normy gradientów oszacowano na próbkowanych współrzędnych. B32 to średni cosinus między rozłącznymi połowami próby 64 odpowiedzi.
+
+| D10 | Norma B01 | B08 | B16 | B32 cos B01 | B08 | B16 |
+|---|---:|---:|---:|---:|---:|---:|
+| within | .078938 | .0015654 | .00090609 | .99196 | .57985 | .74736 |
+| raw | .036271 | .00036790 | .00031817 | .98914 | .83128 | .84818 |
+| conditional | .039894 | .00012629 | .00026868 | .93699 | .20512 | .82528 |
+| attention | .13253 | .000035441 | .00004502 | .99451 | .32160 | .90173 |
+| ffn | .014643 | .000095004 | .00027036 | .48226 | .41688 | .83611 |
+| multi | .052260 | .00092357 | .00036176 | .96161 | .86345 | .46855 |
+| power | .018441 | .020903 | .027920 | .019424 | −.20396 | .080616 |
+| top16 | .23923 | .27461 | .27635 | .21427 | −.015616 | .22956 |
+
+| D11 blok 8 | Math KL | Math NLL | Code KL | Code NLL | Chat KL | Chat NLL | Logic KL | Logic NLL |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| within | −.361 | .315 | .082 | −.501 | −.487 | .252 | .060 | −.037 |
+| raw | .604 | −.337 | −.536 | .582 | .245 | −.606 | −.155 | −.016 |
+| conditional | −.066 | −.026 | .193 | .091 | .236 | .155 | .035 | .078 |
+| attention | −.035 | .006 | −.071 | −.076 | −.215 | −.028 | .029 | −.007 |
+| ffn | .406 | −.284 | −.283 | .485 | .261 | −.372 | −.062 | .033 |
+| multi | −.678 | .376 | .619 | −.593 | −.171 | .708 | .159 | .059 |
+| power | .055 | .015 | −.102 | −.024 | −.064 | −.073 | −.037 | −.028 |
+| top16 | .413 | −.167 | −.429 | .257 | .024 | −.443 | −.135 | −.074 |
+
+Pełne wyniki w `results.md`, `alignment.json`, `gradients.json` i `plans.json` w katalogu pomiaru. D11 mierzy cosinus gradientów przed optymalizatorem.
