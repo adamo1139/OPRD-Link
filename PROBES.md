@@ -206,3 +206,13 @@ Partitions reuse the same data. The 10th and 90th percentiles in noise.json
 describe pair dispersion, not independent confidence bounds. results.md also
 contains the pooled cross-objective cosine matrices. Zero gradient paths have
 undefined cosine. Compare groups separately, especially routed experts.
+
+### D8 pooled decoder loss comparison
+
+Run `python probe_mix.py "$DIAG8/noise.json"`. The default sweep multiplies three
+reference coefficients by 0.1, 0.3 and 1 while keeping Top16 at 1. Each reference
+is the median pooled Top16-to-term norm ratio across blocks for hidden,
+attention matrices for attention, and dense, shared and routed matrices for
+local FFN. Use `--weights H A LOCAL_FFN` for one custom comparison.
+The calculation uses the pooled Gram matrix. It excludes the token tables,
+optimizer, clipping and batch variability. It does not estimate quality.

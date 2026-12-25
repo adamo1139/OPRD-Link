@@ -763,3 +763,76 @@ odtworzyła normy i zgodność D7C na małych modelach Llama oraz Bailing MoE.
 | 16/shared | ffn | 11.27 | 0.07317 | 0.1398 | 0.2682 | 0.4228 | 0.5764 | 0.7276 | 0.8504 |
 | 16/shared | top16 | 60.17 | 0.01625 | 0.0295 | 0.0650 | 0.1178 | 0.2091 | 0.3480 | 0.5195 |
 | 16/shared | local_ffn | 11.27 | 0.07317 | 0.1398 | 0.2682 | 0.4228 | 0.5764 | 0.7276 | 0.8504 |
+
+### D8 · Kosinusy po zsumowaniu gradientów ze 128 odpowiedzi
+
+H = hidden, D = delta, A = attention, F = FFN, O = Top16, L = lokalne attention, M = lokalny FFN.
+Każdy wiersz podaje górny trójkąt macierzy. Pominięto przekątną i pary bez ścieżki gradientu.
+Zera L–M wynikają z rozłącznych zbiorów parametrów. Wartości zaokrąglono w raporcie źródłowym.
+
+| Grupa | Strata | D | A | F | O | L | M |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 01/attention | H | .8559 | .6808 | .6578 | .3164 | .1919 | — |
+| 01/attention | D | — | .8213 | .6999 | .3262 | -.06048 | — |
+| 01/attention | A | — | — | .4023 | .2082 | .07593 | — |
+| 01/attention | F | — | — | — | .4123 | -.07161 | — |
+| 01/attention | O | — | — | — | — | -.1856 | — |
+| 01/block | H | .8548 | .6671 | .6557 | .312 | .19 | .07273 |
+| 01/block | D | — | .8114 | .6983 | .3179 | -.06018 | .02281 |
+| 01/block | A | — | — | .3963 | .1768 | .07485 | -.005695 |
+| 01/block | F | — | — | — | .398 | -.07121 | .04843 |
+| 01/block | O | — | — | — | — | -.1781 | .06273 |
+| 01/block | L | — | — | — | — | — | 0 |
+| 01/mlp | H | .8323 | .1121 | .54 | .2872 | — | .5204 |
+| 01/mlp | D | — | .3471 | .5445 | .2264 | — | .2298 |
+| 01/mlp | A | — | — | .1092 | -.4281 | — | -.03389 |
+| 01/mlp | F | — | — | — | .1494 | — | .4578 |
+| 01/mlp | O | — | — | — | — | — | .2236 |
+| 08/attention | H | .9217 | .878 | .8001 | .4761 | -.2012 | — |
+| 08/attention | D | — | .9449 | .9004 | .4016 | -.1481 | — |
+| 08/attention | A | — | — | .8282 | .3456 | -.07781 | — |
+| 08/attention | F | — | — | — | .4126 | -.1269 | — |
+| 08/attention | O | — | — | — | — | .1514 | — |
+| 08/block | H | .9093 | .8569 | .7731 | .4273 | -.1903 | .09816 |
+| 08/block | D | — | .9196 | .8899 | .3614 | -.1376 | .1738 |
+| 08/block | A | — | — | .7666 | .3089 | -.07362 | .08374 |
+| 08/block | F | — | — | — | .3629 | -.1122 | .308 |
+| 08/block | O | — | — | — | — | .1314 | .04197 |
+| 08/block | L | — | — | — | — | — | 0 |
+| 08/routed | H | .7838 | .652 | .6522 | .1586 | — | .1313 |
+| 08/routed | D | — | .7427 | .8378 | .1076 | — | .1674 |
+| 08/routed | A | — | — | .4684 | .09305 | — | .08411 |
+| 08/routed | F | — | — | — | .1082 | — | .4105 |
+| 08/routed | O | — | — | — | — | — | .02839 |
+| 08/shared | H | .84 | .6835 | .7016 | .2783 | — | .3388 |
+| 08/shared | D | — | .7427 | .8776 | .2682 | — | .5161 |
+| 08/shared | A | — | — | .494 | .2008 | — | .2876 |
+| 08/shared | F | — | — | — | .2605 | — | .6881 |
+| 08/shared | O | — | — | — | — | — | .1157 |
+| 16/attention | H | .4815 | .117 | .2958 | -.09899 | .117 | — |
+| 16/attention | D | — | .3736 | .8175 | -.1454 | .3736 | — |
+| 16/attention | A | — | — | .1522 | .4366 | 1 | — |
+| 16/attention | F | — | — | — | -.1406 | .1522 | — |
+| 16/attention | O | — | — | — | — | .4366 | — |
+| 16/block | H | .4613 | .09872 | .2668 | .009142 | .09872 | .1634 |
+| 16/block | D | — | .2676 | .8162 | -.02203 | .2676 | .6034 |
+| 16/block | A | — | — | .07662 | .2127 | 1 | 0 |
+| 16/block | F | — | — | — | -.04225 | .07662 | .864 |
+| 16/block | O | — | — | — | — | .2127 | -.00899 |
+| 16/block | L | — | — | — | — | — | 0 |
+| 16/routed | H | .3954 | — | .2439 | .03716 | — | .2439 |
+| 16/routed | D | — | — | .824 | -.02505 | — | .824 |
+| 16/routed | F | — | — | — | -.05733 | — | 1 |
+| 16/routed | O | — | — | — | — | — | -.05733 |
+| 16/shared | H | .4584 | — | .3077 | .1178 | — | .3077 |
+| 16/shared | D | — | — | .8664 | .05606 | — | .8664 |
+| 16/shared | F | — | — | — | -.006008 | — | 1 |
+| 16/shared | O | — | — | — | — | — | -.006008 |
+
+| Blok | A poza span(H,M) | D poza span(H,A,M) |
+|---|---:|---:|
+| 1 | 55,2% | 16,4% |
+| 8 | 26,6% | 9,2% |
+| 16 | 99,0% | 44,7% |
+
+Udział kwadratu normy po projekcji ortogonalnej poza przestrzeń wskazanych gradientów. Obliczono jako 1 − cᵀG⁻¹c z powyższych zaokrąglonych kosinusów. G jest macierzą kosinusów predyktorów, c zawiera kosinusy z przewidywanym gradientem.
