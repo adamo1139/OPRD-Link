@@ -171,8 +171,8 @@ Use this checkpoint for studying representation transfer. The subsequent
             )
 
 
-def publish(folder, reference, repo, card, enabled):
-    receipt = folder.parent / "hf_verified.json"
+def publish(folder, reference, repo, card, enabled, *, receipt=None):
+    receipt = receipt or folder.parent / "hf_verified.json"
     local = (folder / WEIGHTS).is_file()
     print(card, flush=True)
     if local:
