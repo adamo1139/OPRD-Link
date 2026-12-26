@@ -23,24 +23,40 @@ def group_name(name, offset):
     raise ValueError(f"Unassigned parameter {name}")
 
 
-def fraction(group, term):
-    if group in ("head", "norm"):
-        return dict(link=0.0, power=2 / 3, sft=1 / 3)[term]
-    return dict(link=0.85, power=0.10, sft=0.05)[term]
-
-
 class BlockBalance:
     """Each group lives on one PP rank. Keep a running sum and one raw gradient."""
 
-    def __init__(self, model, pairs, interval=10, beta=0.95):
+    def __init__(
+        self,
+        model,
+        pairs,
+        interval=10,
+        beta=0.95,
+        shares=(0.85, 0.10, 0.05),
+        start_step=0,
+    ):
         if interval < 1 or not 0 <= beta < 1:
             raise ValueError("Invalid balance interval or EMA")
+        if (
+            len(shares) != 3
+            or not all(v > 0 for v in shares)
+            or not math.isclose(sum(shares), 1.0)
+        ):
+            raise ValueError("Expected three positive shares summing to one")
+        self.start_step = start_step
+        self.targets = dict(zip(("link", "power", "sft"), shares))
+        self.output = dict(
+            link=0.0, power=shares[1] / sum(shares[1:]), sft=shares[2] / sum(shares[1:])
+        )
         self.interval, self.beta = interval, beta
         self.groups = defaultdict(list)
         names = {id(p): name for name, p in model.named_parameters()}
         for p, master in pairs:
             self.groups[group_name(names[id(p)], model.offset)].append(master)
         self.ema, self.weights, self.scale = {}, {}, {}
+
+    def fraction(self, group, term):
+        return (self.output if group in ("head", "norm") else self.targets)[term]
 
     def coefficient(self, group, term, norm):
         key = group, term
@@ -52,7 +68,7 @@ class BlockBalance:
         self.ema[key] = self.beta * previous + (1 - self.beta) * norm
         # Preserve the initial per-group PowerOPD scale before global clipping.
         scale = self.scale.setdefault(group, norm)
-        value = fraction(group, term) * scale / self.ema[key]
+        value = self.fraction(group, term) * scale / self.ema[key]
         if key in self.weights:
             last = self.weights[key]
             value = max(last * 0.5, min(last * 2, value))
@@ -60,12 +76,12 @@ class BlockBalance:
         return value
 
     def combine(self, step, passes):
-        measure = (step - 1) % self.interval == 0
+        measure = (step - self.start_step - 1) % self.interval == 0
         combined, metrics, results = {}, {}, {}
         for term in ("power", "link", "sft"):
             results[term] = passes[term]()
             for group, params in self.groups.items():
-                if not fraction(group, term):
+                if not self.fraction(group, term):
                     if any(p.grad is not None for p in params):
                         raise RuntimeError(f"Unexpected {term} gradient for {group}")
                     continue
@@ -94,7 +110,7 @@ class BlockBalance:
                 sizes = {
                     t: metrics[prefix + t + "_norm"] * metrics[prefix + t + "_weight"]
                     for t in passes
-                    if fraction(group, t)
+                    if self.fraction(group, t)
                 }
                 total = sum(sizes.values())
                 for t, size in sizes.items():

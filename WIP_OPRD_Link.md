@@ -666,3 +666,18 @@ balansowaniem co balance75. Ewaluacja co 25 kroków, trwałe zapisy po 100
 i 200 krokach, rolling na pozostałych wielokrotnościach 25 przy dostępnym
 miejscu. Krok 100 umożliwia porównanie ze statycznym v0.4-100. Krok 200
 obejmuje przedział, w którym zaobserwowaliśmy wzrost ucięć w v0.3.
+
+### v0.4.1 · balance250
+
+Pierwszy przebieg balance200 zatrzymał się przed zapisem 150. Fixed NLL na
+32 stałych rozmowach wynosiło 0,67079 w kroku 0, 0,88087 w 125 i 0,97911
+w 150. Próg 1,35 × 0,67079 pozostaje aktywny.
+
+`bash run_v04.sh balance250` ładuje rolling/step_00125 z przebiegu
+link-v04-balance200-20261226-193839 i wykonuje kroki 126–250. Świeży AdamW,
+LR od 1e-6 do 5e-6 przez pięć kroków. Pierwszy pomiar norm w kroku 126
+inicjalizuje nową EMA. Współczynnik 0,8 co krok daje okres półtrwania
+3,11 kroku. Docelowe udziały norm LINK/PowerOPD/SFT wynoszą 70/10/20
+we wszystkich blokach i embeddingu. W głowicy i końcowej normie PowerOPD
+do SFT wynosi 1 do 2. Kolejność promptów i replay odtwarzamy od pozycji
+po kroku 125. Nowy katalog i W&B, osobny eksport końcowy step_00250.

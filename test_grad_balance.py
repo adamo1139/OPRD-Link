@@ -108,3 +108,22 @@ class BalanceTest(unittest.TestCase):
         self.assertTrue(torch.isfinite(p.grad).all())
         run(31, 0)
         self.assertTrue(torch.isfinite(p.grad).all())
+
+        balance = BlockBalance(
+            model,
+            [(p, p)],
+            interval=1,
+            beta=0.8,
+            shares=(0.70, 0.10, 0.20),
+            start_step=125,
+        )
+        m = run(126, 2)
+        for t, share in zip(("link", "power", "sft"), (0.7, 0.1, 0.2)):
+            self.assertAlmostEqual(m[f"balance/block01/{t}_share"], share)
+        self.assertAlmostEqual(balance.fraction("norm", "sft"), 2 / 3)
+        self.assertAlmostEqual(balance.fraction("head", "power"), 1 / 3)
+        self.assertAlmostEqual(run(127, 4)["balance/block01/link_weight"], 0.7 / 2.4)
+        balance = BlockBalance(model, [(p, p)], interval=10, start_step=125)
+        self.assertTrue(run(126, 2))
+        self.assertFalse(run(131, 2))
+        self.assertTrue(run(136, 2))
