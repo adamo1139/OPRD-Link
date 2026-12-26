@@ -121,7 +121,7 @@ def drift(base, final):
     }
 
 
-def evaluate(models, links, rows, devices, ids, blank, eos):
+def evaluate(models, links, rows, devices, ids, blank, eos, candidate="wc1000"):
     work = devices[1]
     vocab = [ids.to(d) for d in devices]
     cache = [{} for _ in models]
@@ -142,7 +142,7 @@ def evaluate(models, links, rows, devices, ids, blank, eos):
                 )
             kl = (teacher.exp() * (teacher - lp)).sum(1)
             nll = -lp.gather(1, labels[:, None]).flatten()
-            record[("teacher", "run15", "wc1000")[i]] = dict(
+            record[("teacher", "run15", candidate)[i]] = dict(
                 wc=(z - target).square().mean((1, 2)).tolist(),
                 lens=lens.tolist(),
                 routing={j: t.tolist() for j, t in route.items()},
@@ -162,15 +162,15 @@ def evaluate(models, links, rows, devices, ids, blank, eos):
     for key in list(cache[0]):
         x = [torch.cat(c.pop(key), 1) for c in cache]
         measures[key] = {}
-        for name, value in zip(("teacher", "run15", "wc1000"), x):
+        for name, value in zip(("teacher", "run15", candidate), x):
             metrics = compare(value, x[0]) if name != "teacher" else geometry(value)[1]
             measures[key][name] = {k: v.tolist() for k, v in metrics.items()}
     return dict(rows=outputs, views=measures)
 
 
-def report(name, data):
+def report(name, data, candidate="wc1000"):
     lines = [f"## {name} (n={len(data['rows'])})", "", "~~~text"]
-    for model in ("teacher", "run15", "wc1000"):
+    for model in ("teacher", "run15", candidate):
         rows = [r[model] for r in data["rows"]]
         values = [f"WC={mean(mean(r['wc']) for r in rows):.7f}"]
         for key in (
@@ -187,7 +187,7 @@ def report(name, data):
                 values.append(f"{key}={mean(sample):.5f}({len(sample)})")
         lines.append(model + " " + " ".join(values))
     lines += ["", "model layer WC_MSE P(space) P(end) H_lens H_gate H_usage"]
-    for model in ("teacher", "run15", "wc1000"):
+    for model in ("teacher", "run15", candidate):
         rows = [r[model] for r in data["rows"]]
         for j in range(len(rows[0]["wc"])):
             vals = [mean(r["wc"][j] for r in rows)]
@@ -213,6 +213,11 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument(
+        "--sft",
+        type=Path,
+        help="SFT checkpoint to compare against Run15 using original WC adapter",
+    )
     parser.add_argument("--run", type=Path, default=RUN)
     parser.add_argument(
         "--adapter", type=Path, default=RUN.parents[1] / "adapter/white-v03.pt"
@@ -228,7 +233,12 @@ def main():
     opt = SimpleNamespace(**settings["options"])
     folder = Path(opt.adapter)
     paths = json.loads((folder / "manifest.json").read_text())["args"]
-    paths = [paths["teacher"], paths["student"], str(args.run / "step_01000")]
+    candidate = "sft20k" if args.sft else "wc1000"
+    paths = [
+        paths["teacher"],
+        paths["student"],
+        str(args.sft or args.run / "step_01000"),
+    ]
     groups = {"cal_val": select(read_jsonl(folder / "sequences.jsonl"), opt)[-1]}
     if [r["id"] for r in groups["cal_val"]] != settings["splits"]["val"]:
         raise ValueError("D9 validation mismatch")
@@ -276,9 +286,11 @@ def main():
             rows = rows[: args.limit]
             if len(rows) < 2:
                 raise ValueError("Need at least two prompts")
-            data = evaluate(models, links, rows, args.devices, ids, blank, eos)
+            data = evaluate(
+                models, links, rows, args.devices, ids, blank, eos, candidate
+            )
             write(name + ".json", data)
-            print(report(name, data), file=f, flush=True)
+            print(report(name, data, candidate), file=f, flush=True)
     print("Done", args.out)
 
 

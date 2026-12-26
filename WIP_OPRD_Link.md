@@ -473,3 +473,25 @@ przez 20 000 rozmów, 312 batchy po 64 i ostatni 32. AdamW, stały LR 1e-5 po
 treningiem, po 1, 5, 10, co 25 i na końcu. metrics.jsonl i W&B. Eksport HF
 samych wag z konfiguracją i tokenizerem co 50 kroków (rolling/latest) i
 step_00313 na koniec. Dwie kopie po około 7,7 GiB. Bez stanu optymalizatora.
+
+### Wynik D22 i kontrola D23
+
+[Trening D22](https://forge.coreweave.com/wandb/adamo1139-no/poziomka-oprd-link/runs/6byswnur)
+zakończony. `wc1000-sft-pp8-train-20261226-152831/step_00313`, walidacja CE
+0,610512 na 71 368 tokenach docelowych w 128 rozmowach, szczyt 11,28 GiB.
+Łodyga z samplerem Poziomki, trzy przebiegi tego samego checkpointu
+2,52 / 2,51 / 2,39, SD 0,07. Polszczyzna 94%, pustych tur 0.
+
+| Model | Wynik | T1 | T2 | Piśm. | Role | Wnios. | Mat. | Kod | Ekstr. | Ścisłe | Human. |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Run15 | 2,25 | 2,46 | 2,03 | 3,12 | 3,52 | 2,05 | 1,72 | 0,95 | 0,93 | 2,50 | 3,20 |
+| WC1000 + SFT20k | 2,47 | 2,66 | 2,28 | 3,67 | 3,62 | 2,00 | 1,62 | 1,15 | 1,28 | 2,90 | 3,57 |
+
+Do powtórki D20–21 użyć `probe_collapse.py --sft /ścieżka/step_00313 --out NOWY_KATALOG`.
+Kontrola D23 z tym samym cache D22 i kolejnością rozmów, bez ponownego prepare:
+
+```bash
+SFT_MODEL=/media/nvme_2tb/maked/poziomka_oprd_bridge/models/poziomka_instruct_eksperyment_bieg15_5214. bash run_sft_pp8.sh train
+```
+
+Porównanie po SFT bada łączny efekt wcześniejszego WC i lokalnego PowerOPD.
