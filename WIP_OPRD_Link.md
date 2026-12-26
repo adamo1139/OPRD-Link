@@ -495,3 +495,30 @@ SFT_MODEL=/media/nvme_2tb/maked/poziomka_oprd_bridge/models/poziomka_instruct_ek
 ```
 
 Porównanie po SFT bada łączny efekt wcześniejszego WC i lokalnego PowerOPD.
+
+### D20–D21 po D22 · 26 grudnia 2026
+
+Katalogi `diagnostics-collapse-20261226-144447` i `diagnostics-recovered-20261226-165840`.
+Te same prefiksy, adapter i plan D9. W tabeli SFT oznacza WC1000 + SFT20k.
+Zachowana część spadku MSE = (Run15 − SFT) / (Run15 − WC1000).
+
+| Domena | n | WC Run15 | WC WC1000 | WC SFT | Zachowana część | Forward KL Run15 → SFT | NLL Run15 → SFT |
+|---|---:|---:|---:|---:|---:|---|---|
+| cal_val |64|0.0007633|0.0004359|0.0007159|14.5%|0.52208 → 0.52875|0.99335 → 1.02097|
+| math |16|0.0007842|0.0004428|0.0007371|13.8%|0.61492 → 0.62032|2.09706 → 2.09930|
+| logic |16|0.0008084|0.0004494|0.0007591|13.7%|0.64479 → 0.62988|2.74030 → 2.75478|
+| code |16|0.0007464|0.0003812|0.0007158|8.4%|0.33587 → 0.29927|0.50613 → 0.52968|
+| chat |16|0.0007732|0.0004468|0.0007280|13.8%|0.53455 → 0.51361|1.81338 → 1.79637|
+
+Warstwa 16 ucznia, warstwa 40 nauczyciela, cal_val. CKA względem nauczyciela.
+
+| Widok | Rząd entropijny Run15 → WC1000 → SFT | CKA Run15 → WC1000 → SFT | Ślad kowariancji Run15 → WC1000 → SFT |
+|---|---|---|---|
+| prompt |46.29 → 4.28 → 46.36|0.735 → 0.627 → 0.748|70652 → 4414 → 73018|
+| hidden |101.98 → 39.60 → 107.17|0.522 → 0.200 → 0.503|114781 → 7207 → 116153|
+| attention |110.54 → 7.71 → 113.21|0.280 → 0.165 → 0.275|2450 → 580 → 2611|
+| ffn |30.15 → 11.41 → 32.42|0.175 → 0.109 → 0.155|26898 → 957 → 26910|
+| anchors |55.68 → 9.14 → 63.37|0.170 → 0.105 → 0.209|0.08931 → 0.00587 → 0.08120|
+
+CKA kotwic po SFT przewyższa Run15 w blokach 1 i 12–16, jest niższe w blokach 2–11.
+Wyników routingu po SFT jeszcze nie odczytano.
