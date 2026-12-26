@@ -75,3 +75,59 @@ def stop_reason(initial, current):
     if current["blank_fraction"] > 0.1:
         return "blank_fraction"
     return None
+
+
+def warm_start(args, adapter_identity, digest):
+    """Accept only a completed rolling export with matching Run15 provenance."""
+    root = Path(args.student).resolve(strict=True)
+    if root.parent.name != "rolling" or not (root / "checkpoint_complete").is_file():
+        raise ValueError("Expected a complete rolling checkpoint")
+    step = int(root.name.removeprefix("step_"))
+    if root.name != f"step_{step:05d}" or not 0 < step < args.steps:
+        raise ValueError("Invalid warm start step")
+    run = root.parent.parent
+    previous = json.loads((run / "args.json").read_text())
+    for key in (
+        "objective",
+        "seed",
+        "global_batch_size",
+        "samples",
+        "replay_batch",
+        "replay_dir",
+        "prompts",
+        "eval_prompts",
+        "eval_n",
+        "max_seq_len",
+        "max_new_tokens",
+    ):
+        if previous[key] != getattr(args, key):
+            raise ValueError(f"Warm start mismatch: {key}")
+    if previous["link_digest"] != digest or previous.get("warm_start"):
+        raise ValueError("Expected an original LINK v4 run with the same adapter")
+    from geometry import identity
+
+    if identity(previous["student"]) != adapter_identity:
+        raise ValueError("Wrong base student")
+    for name in ("config.json", "tokenizer.json"):
+        if file_hash(root / name) != adapter_identity[name]:
+            raise ValueError(f"Inconsistent export: {name}")
+    with (run / "metrics.jsonl").open() as f:
+        baseline = json.loads(next(f))
+    if not baseline.get("eval") or baseline["step"] != 0:
+        raise ValueError("Missing original evaluation")
+    return step, baseline
+
+
+def checkpoint_budget(folder, student, rolling):
+    """Always reserve a final export plus 1 GiB for logs and metadata."""
+    import shutil
+
+    size = sum(p.stat().st_size for p in Path(student).glob("*.safetensors"))
+    if not size:
+        raise ValueError("No student weights")
+    free = shutil.disk_usage(folder).free
+    if free < size + 2**30:
+        raise OSError(
+            f"Final checkpoint needs {(size + 2**30) / 2**30:.2f} GiB including reserve, available {free / 2**30:.2f} GiB"
+        )
+    return not rolling or free >= 2 * size + 2**30

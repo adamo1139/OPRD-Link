@@ -240,6 +240,7 @@ def main():
     p.add_argument("--relation-active", type=int, default=2048)
     p.add_argument("--warmup-steps", type=int)
     p.add_argument("--top16-weight", type=float, default=1.0)
+    p.add_argument("--warm-start", action="store_true", help="LINK v4 rolling weights only, fresh optimizer")
     p.add_argument("--replay-dir")
     p.add_argument("--replay-batch", type=int, default=8)
     p.add_argument("--replay-weight", type=float, default=0.2)
@@ -321,8 +322,11 @@ def main():
     args = p.parse_args()
     pp = args.parallel == "pp6"
     v4 = args.objective == "link-v4"
+    if args.warm_start and not v4:
+        p.error("--warm-start requires link-v4")
+    start_step, initial = 0, {}
     if v4:
-        from link_v4 import replay_data, stop_reason
+        from link_v4 import replay_data, stop_reason, checkpoint_budget, warm_start
         from sft_pp8 import batch as replay_batch
         if not (args.replay_dir and args.eval_n > 0 and args.replay_batch > 0
                 and 0 < args.replay_weight < np.inf and 0 < args.geo_weight < np.inf):
@@ -424,13 +428,19 @@ def main():
         if args.objective == "poweropd":
             return link["digest"]
         data = torch.load(args.link, map_location="cpu", weights_only=True, mmap=args.objective in pipeline.WHITE)
-        if data["identity"]["student"] != identity(args.student):
+        if not args.warm_start and data["identity"]["student"] != identity(args.student):
             raise ValueError("Adapter belongs to a different student")
         return link["digest"]
 
     args.link_digest = rank0_call(verify)
     if args.link_digest != link["digest"]:
         raise RuntimeError("Adapter mismatch between ranks")
+    if args.warm_start:
+        def restore():
+            data = torch.load(args.link, map_location="cpu", weights_only=True, mmap=True)
+            return warm_start(args, data["identity"]["student"], args.link_digest)
+        start_step, initial = rank0_call(restore)
+        log0(f"Warm start {start_step}, fresh AdamW and LR warmup")
     torch.manual_seed(args.seed)
     out = Path(args.out)
 
@@ -502,6 +512,8 @@ def main():
     def setup_rollouts():
         nonlocal ro
         ro = Rollouts(args, tok)
+        if start_step:
+            ro._next_prompts(start_step * args.prompts_per_step)
 
     rank0_call(setup_rollouts)
     replay = None
@@ -575,8 +587,6 @@ def main():
                 values.update(charts.plots(wandb.plot))
             wb.log(values)
 
-    initial = {}
-
     def evaluate(step):
         if not args.eval_n:
             return
@@ -617,8 +627,8 @@ def main():
         if reason:
             raise RuntimeError(f"Early stop at step {step} before checkpoint save: {reason}")
 
-    evaluate(0)
-    for step in range(1, args.steps + 1):
+    evaluate(start_step)
+    for step in range(start_step + 1, args.steps + 1):
         torch.cuda.reset_peak_memory_stats(device)
         alloc_retries_start = torch.cuda.memory_stats(device).get("num_alloc_retries", 0)
         t0 = time.time()
@@ -726,12 +736,19 @@ def main():
             evaluate(step)
         if args.no_checkpoints:
             continue
-        if args.rolling_save_every and step % args.rolling_save_every == 0:
+        permanent = step % args.save_every == 0 or step == args.steps
+        rolling_due = args.rolling_save_every and step % args.rolling_save_every == 0
+        if v4 and (rolling_due or permanent):
+            rolling_due = rolling_due and not permanent
+            if not rank0_call(lambda: checkpoint_budget(out, args.student, rolling_due)):
+                log0(f"Skipping rolling checkpoint {step} to reserve final export space")
+                rolling_due = False
+        if rolling_due:
             rolling = out / "rolling"
             export_hf(model, rolling / f".step_{step:05d}.tmp", args.student, control if pp else None)
             rank0_call(lambda: publish_rolling_checkpoint(rolling, step))
             log0(f"rolling checkpoint {rolling / 'latest'} (step {step}, weights only)")
-        if step % args.save_every == 0 or step == args.steps:
+        if permanent:
             export_hf(model, out / f"step_{step:05d}", args.student, control if pp else None)
 
             def finish_checkpoint():

@@ -9,9 +9,21 @@ export LINK_PARALLEL=pp6 LINK_OBJECTIVE=link-v4
 DATA=${SFT_DATA:-$ROOT/data/d22-v8-jakosc50-off-20k}
 case "${1:-}" in
   smoke) settings=(--steps 3 --eval-n 16 --no-checkpoints) ;;
-  train) settings=(--steps 200 --eval-n 64 --rolling-save-every 25 --save-every 200
-                   --wandb-project poziomka-oprd-link) ;;
-  *) echo "Usage: bash run_v04.sh smoke|train" >&2; exit 2 ;;
+  train|warm)
+    if [[ "$1" == warm ]]; then
+      LINK_STUDENT=$(realpath -e "${2:?Pass the previous run directory}/rolling/latest")
+      test -f "$LINK_STUDENT/checkpoint_complete" || exit 1
+    fi
+    settings=(--steps 200 --eval-n 64 --rolling-save-every 25 --save-every 200
+                   --wandb-project poziomka-oprd-link)
+    if [[ "$1" == warm ]]; then settings+=(--warm-start); fi
+    "${LINK_PY:-$ASSETS/.venv-train/bin/python}" -c '
+import sys
+from link_v4 import checkpoint_budget
+if not checkpoint_budget(*sys.argv[1:], rolling=True):
+    print("Low disk space. Reserving space for final weights only.")
+' "$ROOT" "$LINK_STUDENT" ;;
+  *) echo "Usage: bash run_v04.sh smoke|train|warm RUN_DIR" >&2; exit 2 ;;
 esac
 for f in "$LINK_ADAPTER" "$LINK_STUDENT/config.json" "$DATA"/{manifest.json,train.jsonl,val.jsonl}; do
   [[ -s "$f" ]] || { echo "Missing $f" >&2; exit 1; }

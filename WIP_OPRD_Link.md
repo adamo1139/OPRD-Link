@@ -589,3 +589,17 @@ bash run_v04.sh smoke && bash run_v04.sh train
 
 Smoke wykonuje trzy kroki bez zapisu, ocenia 16 promptów i 32 stałe rozmowy.
 Właściwy trening startuje ponownie z Run15.
+
+### v0.4 · przerwanie zapisu po kroku 50
+
+Run 52quks83, ewaluacja 64 promptów. K1 0,6110, K3 0,5896, średnia długość
+130,98, ucięte 14/64, puste 0/64, fixed NLL 0,67095. ENOSPC podczas
+serializacji rolling 50. Ostatni spodziewany kompletny eksport to 25.
+
+`bash run_v04.sh warm /ścieżka/do/poprzedniego/runu` wczytuje rolling/latest
+z pierwotnego treningu, sprawdza oznaczenie kompletności, pochodzenie
+i ustawienia, odtwarza pozycję w promptach i replay oraz zachowuje progi
+z kroku 0. Nowy katalog i W&B, świeży AdamW i warmup, bez odtwarzania RNG
+generatora ani kopii FP32. Przy starcie i przed zapisem sprawdzamy wolne
+miejsce. Rezerwa to jedna kopia końcowa i 1 GiB. Rolling wymaga dodatkowo
+miejsca na nowy eksport. W kroku końcowym zapisujemy tylko step_00200.
