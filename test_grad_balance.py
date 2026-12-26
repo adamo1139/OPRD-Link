@@ -78,6 +78,26 @@ def compare_balanced(stage, pairs, ref, args, seqs, rows, link, full):
                 by_id[id(p)].grad, expected, rtol=3e-4, atol=2e-6, msg=name
             )
 
+    args.equal_geometry = False
+    from unittest.mock import patch
+
+    for term in ("geo_corr", "geo_var", "geo_cov"):
+        args.geometry_only = term
+        for _, m in pairs:
+            m.grad = None
+        balance = BlockBalance(stage, pairs, shares=(0.5, 0.0, 0.5))
+        with patch(
+            "pipeline.response_inputs", side_effect=AssertionError("OPD called")
+        ):
+            stats = balance.train(
+                stage, seqs, link, args, "cpu", lambda *_: None, rows, dist.group.WORLD
+            )
+        torch.testing.assert_close(stats["link_loss"], stats[term], rtol=1e-6, atol=1e-8)
+        assert "opd_surrogate" not in stats and stats["grad_share_power"] == 0
+        assert abs(stats["grad_share_link"] - 0.5) < 1e-5
+        assert stats["balance/head/sft_share"] == 1
+        assert all(torch.isfinite(m.grad).all() for _, m in pairs if m.grad is not None)
+
 
 class BalanceTest(unittest.TestCase):
     def test_schedule(self):

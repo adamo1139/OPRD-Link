@@ -39,10 +39,14 @@ class BlockBalance:
             raise ValueError("Invalid balance interval or EMA")
         if (
             len(shares) != 3
-            or not all(v > 0 for v in shares)
+            or shares[0] <= 0
+            or shares[1] < 0
+            or shares[2] <= 0
             or not math.isclose(sum(shares), 1.0)
         ):
-            raise ValueError("Expected three positive shares summing to one")
+            raise ValueError(
+                "Expected positive LINK/SFT and nonnegative PowerOPD shares summing to one"
+            )
         self.start_step = start_step
         self.targets = dict(zip(("link", "power", "sft"), shares))
         self.output = dict(
@@ -66,7 +70,7 @@ class BlockBalance:
             return self.weights.get(key, 1.0)
         previous = self.ema.get(key, norm)
         self.ema[key] = self.beta * previous + (1 - self.beta) * norm
-        # Preserve the initial per-group PowerOPD scale before global clipping.
+        # Preserve the initial per-group scale of the first active output objective before global clipping.
         scale = self.scale.setdefault(group, norm)
         value = self.fraction(group, term) * scale / self.ema[key]
         if key in self.weights:
@@ -78,7 +82,8 @@ class BlockBalance:
     def combine(self, step, passes):
         measure = (step - self.start_step - 1) % self.interval == 0
         combined, metrics, results = {}, {}, {}
-        for term in ("power", "link", "sft"):
+        order = ("power", "link", "sft") if self.targets["power"] else ("sft", "link")
+        for term in order:
             results[term] = passes[term]()
             for group, params in self.groups.items():
                 if not self.fraction(group, term):
@@ -130,6 +135,12 @@ class BlockBalance:
                 opt.measure_geo = getattr(args, "equal_geometry", False)
             else:
                 opt.geo_coefficients = coefficients
+                if getattr(args, "geometry_only", None):
+                    from link_v4 import GEO_TERMS
+
+                    opt.geo_coefficients = tuple(
+                        float(k == args.geometry_only) for k in GEO_TERMS
+                    )
             report = pipeline.train_pipeline(model, seqs, link, opt, device, progress)
             if term == "power" and getattr(args, "equal_geometry", False):
                 from link_v4 import equal_weights
@@ -145,8 +156,8 @@ class BlockBalance:
                 sft=lambda: batch(model, rows, device, args, True),
             ),
         )
-        stats = results["power"]
         geo = results["link"]
+        stats = results.get("power", geo)
         for k in (
             "link_loss",
             "white_conditional_mse",
@@ -159,7 +170,9 @@ class BlockBalance:
         ce = results["sft"]
         stats.update(replay_nll=ce["loss"], replay_targets=ce["targets"])
         # There is no single scalar loss for a block-dependent vector field.
-        stats["loss"] = stats["opd_surrogate"] + stats["link_loss"] + ce["loss"]
+        stats["loss"] = (
+            stats.get("opd_surrogate", 0.0) + stats["link_loss"] + ce["loss"]
+        )
         stats["unweighted_loss"] = stats["loss"]
         if metrics:
             reports = [None] * dist.get_world_size(control)
@@ -172,5 +185,7 @@ class BlockBalance:
                     for k, v in stats.items()
                     if k.startswith("balance/block") and k.endswith(f"/{term}_share")
                 ]
-                stats[f"grad_share_{term}"] = sum(shares) / len(shares)
+                stats[f"grad_share_{term}"] = (
+                    sum(shares) / len(shares) if shares else 0.0
+                )
         return stats

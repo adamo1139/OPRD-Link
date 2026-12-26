@@ -224,6 +224,7 @@ def train_pipeline(model, seqs, link, args, device, progress):
     model.train()
     batches = microbatches(seqs, args.micro_tokens, args.micro_sequences)
     tokens = sum(len(s["ids"]) - s["start"] for s in seqs)
+    link_only = getattr(args, "balance_term", None) == "link"
     keys = ["loss"]
     if getattr(args, "measure_geo", False):
         from link_v4 import GEO_TERMS
@@ -232,7 +233,7 @@ def train_pipeline(model, seqs, link, args, device, progress):
         keys += ["link_loss", "white_conditional_mse"]
         if args.objective == "link-v4":
             keys += ["geo_corr", "geo_var", "geo_cov", "anchor_trace_ratio"]
-        if args.objective in ("link-v3-poweropd", "link-v4"):
+        if not link_only and args.objective in ("link-v3-poweropd", "link-v4"):
             keys.append("power_weighted")
     elif args.objective != "poweropd":
         keys += ["link_loss"] + [
@@ -240,7 +241,7 @@ def train_pipeline(model, seqs, link, args, device, progress):
             for q in link.get("signals", ("hidden", "delta"))
             for k in ("global_distance", "channel_distance", "norm_error")
         ]
-    if args.objective not in ("link", "link-v3"):
+    if not link_only and args.objective not in ("link", "link-v3"):
         keys.append("top16_kl" if args.objective in ("link-top16", "link-v2") else "opd_surrogate")
         keys += ["student_nll", "teacher_nll", "train_rollout_logp_abs_diff"]
     if args.objective == "link-v2":
@@ -321,7 +322,7 @@ def run_batch(model, seqs, link, args, device, progress, control, *, balance=Non
         stats = balance.train(model, seqs, link, args, device, progress, rows, control)
     for s in seqs:
         s.pop("z", None)
-    if args.objective in ("poweropd", "link-poweropd", "link-v3-poweropd", "link-v4"):
+    if args.objective in ("poweropd", "link-poweropd", "link-v3-poweropd", "link-v4") and (balance is None or balance.targets["power"]):
         stats.update(reward_stats(seqs, "power", args.power_alpha))
     stats["teacher_seconds"] = elapsed
     return stats

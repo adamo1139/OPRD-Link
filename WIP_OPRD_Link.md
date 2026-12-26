@@ -706,3 +706,30 @@ stosujemy wspólne współczynniki 1, C/V, C/K z dolnym ograniczeniem
 każdej skali do 1e-8. Daje to równe wkłady do wartości LINK przy skalach
 powyżej tego progu. Normy gradientów LINK/PowerOPD/SFT nadal mają cele
 50/10/40 w blokach i embeddingu.
+
+### D24 · porównanie trzech składników geometrii od Run15
+
+Łodyga dała 1,85 dla balance-100 i 1,89 dla equal-250. Zmiana od kroku
+126 objęła naraz składniki geometrii, proporcje norm, EMA i restart
+optymalizatora. Te wyniki nie izolują wpływu żadnego z tych czynników.
+
+Po zatrzymaniu serwera ewaluacji na riggu uruchomić `bash run_geometry.sh`.
+Pojedynczy wariant można uruchomić argumentem `corr`, `var` lub `cov`.
+Każdy startuje z Run15, ma 50 kroków, seed 0, LR 5e-6, warmup 5,
+64 odpowiedzi on-policy i replay 8 rozmów na krok. Te same prompty
+i kolejność replay, generacje mogą się różnić. W blokach i embeddingu
+cel udziału norm gradientów to 50% geometrii i 50% SFT, EMA 0,8 co krok.
+Pierwsza norma SFT ustala skalę grupy. Głowica i końcowa norma uczą się
+tylko z SFT. Routery zamrożone. Brak przebiegu PowerOPD. Nauczyciel
+dostarcza cele geometryczne oraz logp do monitorowania KL.
+
+- corr minimalizuje 1 minus cosinus wycentrowanych projekcji.
+- var dopasowuje odchylenia standardowe współrzędnych.
+- cov dopasowuje macierze kowariancji podzielone przez ślad, włącznie z przekątną.
+
+Wszystkie trzy metryki zostają w logach, gradient LINK pochodzi z jednej.
+Eval co 25, jeden eksport step_00050 na wariant. Porównać trzy przebiegi
+Łodygi każdego modelu przy tych samych ustawieniach, obie tury i kategorie.
+Fixed NLL, puste odpowiedzi, ucięcia i anchor_trace_ratio pomagają wykryć
+degradację. Surowe straty mają różne skale. Bez kontroli z samym replay
+porównanie mierzy różnice między geometriami przy wspólnym SFT.

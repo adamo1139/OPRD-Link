@@ -249,6 +249,7 @@ def main():
     p.add_argument("--replay-dir")
     p.add_argument("--replay-batch", type=int, default=8)
     p.add_argument("--replay-weight", type=float, default=0.2)
+    p.add_argument("--geometry-only", choices=("geo_corr", "geo_var", "geo_cov"))
     p.add_argument("--equal-geometry", action="store_true")
     p.add_argument("--geo-cov-weight", type=float, default=0.1)
     p.add_argument("--fixed-nll-factor", type=float, default=1.35)
@@ -336,6 +337,13 @@ def main():
         p.error("Gradient balancing requires link-v4, positive interval and EMA in [0,1)")
     if args.equal_geometry and not args.balance_gradients:
         p.error("--equal-geometry requires --balance-gradients")
+    no_power = args.balance_gradients and args.balance_shares[1] == 0
+    if args.geometry_only and (not no_power or args.equal_geometry):
+        p.error("--geometry-only requires balanced LINK/SFT with zero PowerOPD share and no --equal-geometry")
+    if no_power:
+        if args.equal_geometry or args.power_weight not in (0, None):
+            p.error("Zero PowerOPD share conflicts with equal geometry or a positive power weight")
+        args.power_weight = 0.
     if args.warm_start and not v4:
         p.error("--warm-start requires link-v4")
     start_step, initial = 0, {}
@@ -364,7 +372,7 @@ def main():
         p.error("Token OPD requires --parallel pp6 in this trainer")
     if args.objective != "poweropd" and not args.link:
         p.error("Link requires --link")
-    if not (0 < args.power_weight < np.inf and 0 < args.power_alpha < np.inf and args.opd_logit_chunk > 0):
+    if not ((no_power or 0 < args.power_weight < np.inf) and 0 < args.power_alpha < np.inf and args.opd_logit_chunk > 0):
         p.error("Invalid PowerOPD configuration")
     if not 0 < args.top16_weight < np.inf:
         p.error("Invalid top16-weight")

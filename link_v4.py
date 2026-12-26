@@ -54,7 +54,7 @@ def geometry(states, mb, link, offset, weight, cov_weight=0.1, coefficients=None
     scale = pred.size(1) / link["depth"]
     values = {k: v.sum() * scale for k, v in terms(pred, target).items()}
     coeff = coefficients if coefficients is not None else (1.0, 0.1, cov_weight)
-    loss = weight * sum(c * values[k] for c, k in zip(coeff, GEO_TERMS))
+    loss = weight * sum(c * values[k] for c, k in zip(coeff, GEO_TERMS) if c)
     return loss, dict(values, link_loss=loss.detach())
 
 
