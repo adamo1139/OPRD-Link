@@ -39,22 +39,27 @@ class ArchiveTest(unittest.TestCase):
                         )
                     )
                 )
-            self.assertEqual(
-                {j[0] for j in discover(root)}, {first, parent, last, extra}
-            )
+            self.assertEqual(set(discover(root)), {first, parent, last, extra})
             with patch("archive_v04.publish", side_effect=ValueError("hash")):
                 with self.assertRaises(ValueError):
                     archive(root, True, True)
             self.assertTrue((parent / WEIGHTS).exists())
 
             def upload(folder, base, repo, card, enabled, *, receipt):
+                self.assertEqual(folder, last)
+                self.assertTrue(repo.endswith("-equal-250"))
                 self.assertEqual(base, root)
                 receipt.write_text(repo)
                 return file_hash(folder / WEIGHTS)
 
-            with patch("archive_v04.publish", side_effect=upload):
+            with patch("archive_v04.publish", side_effect=upload) as call:
                 archive(root, True, True)
+                call.assert_called_once()
             for folder in (first, parent, last, extra):
                 self.assertFalse((folder / WEIGHTS).exists())
-                self.assertTrue((folder / "hf_verified.json").exists())
+                self.assertEqual((folder / "hf_verified.json").exists(), folder == last)
             self.assertTrue((keep / WEIGHTS).exists())
+            restored = make(BASE, "step_00125")
+            with self.assertRaises(FileNotFoundError):
+                archive(root, True, True)
+            self.assertTrue((restored / WEIGHTS).exists())
