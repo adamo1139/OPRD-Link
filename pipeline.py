@@ -167,15 +167,22 @@ def schedule(batches, forward, allocate, progress):
 
 
 def stage_loss(model, mb, x, link, args, device):
-    use_link = args.objective != "poweropd"
+    premeasure = getattr(args, "measure_geo", False)
+    use_link = args.objective != "poweropd" or premeasure
     v2 = args.objective == "link-v2"
     states, aux, last, _ = capture(model, mb, device, inputs=x, retain_states=use_link, components=v2)
     loss = None
     stats = {}
-    if args.objective == "link-v4":
+    if premeasure:
+        from link_v4 import geometry, GEO_TERMS
+        with torch.no_grad():
+            _, raw = geometry(states, mb, link, model.offset, 1.)
+            stats.update({k: raw[k] for k in GEO_TERMS})
+    elif args.objective == "link-v4":
         from link_v4 import geometry
         loss, stats = geometry(states, mb, link, model.offset, args.geo_weight,
-                               cov_weight=getattr(args, "geo_cov_weight", 0.1))
+                               cov_weight=getattr(args, "geo_cov_weight", 0.1),
+                               coefficients=getattr(args, "geo_coefficients", None))
     elif args.objective in LOCAL_WHITE:
         from link_v3 import local_loss
         loss = local_loss(states, mb, link, model.offset)
@@ -218,6 +225,9 @@ def train_pipeline(model, seqs, link, args, device, progress):
     batches = microbatches(seqs, args.micro_tokens, args.micro_sequences)
     tokens = sum(len(s["ids"]) - s["start"] for s in seqs)
     keys = ["loss"]
+    if getattr(args, "measure_geo", False):
+        from link_v4 import GEO_TERMS
+        keys.extend(GEO_TERMS)
     if args.objective in WHITE:
         keys += ["link_loss", "white_conditional_mse"]
         if args.objective == "link-v4":

@@ -118,13 +118,24 @@ class BlockBalance:
         return results, metrics
 
     def train(self, model, seqs, link, args, device, progress, rows, control):
+        coefficients = None
+
         def rollout(term):
+            nonlocal coefficients
             opt = SimpleNamespace(**vars(args))
             opt.balance_term = term
             opt.power_weight = opt.geo_weight = 1.0
             if term == "power":
                 opt.objective = "poweropd"
-            return pipeline.train_pipeline(model, seqs, link, opt, device, progress)
+                opt.measure_geo = getattr(args, "equal_geometry", False)
+            else:
+                opt.geo_coefficients = coefficients
+            report = pipeline.train_pipeline(model, seqs, link, opt, device, progress)
+            if term == "power" and getattr(args, "equal_geometry", False):
+                from link_v4 import equal_weights
+
+                coefficients = equal_weights(report)
+            return report
 
         results, metrics = self.combine(
             args.current_step,

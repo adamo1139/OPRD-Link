@@ -13,6 +13,7 @@ def compare_balanced(stage, pairs, ref, args, seqs, rows, link, full):
     for _, m in pairs:
         m.grad = None
     args.current_step = 1
+    args.equal_geometry = True
     balance = BlockBalance(stage, pairs)
     stats = balance.train(
         stage, seqs, link, args, "cpu", lambda *_: None, rows, dist.group.WORLD
@@ -22,6 +23,7 @@ def compare_balanced(stage, pairs, ref, args, seqs, rows, link, full):
     assert abs(stats["balance/norm/power_share"] - 2 / 3) < 1e-5
     assert "balance/head/link_norm" not in stats
 
+    assert abs(stats["link_loss"] - 3 * stats["geo_corr"]) < 1e-5
     raw = []
     for term in ("power", "link", "sft"):
         ref.zero_grad(set_to_none=True)
@@ -36,7 +38,11 @@ def compare_balanced(stage, pairs, ref, args, seqs, rows, link, full):
             ):
                 states, _, last, _ = pipeline.capture(ref, mb, "cpu")
                 if term == "link":
-                    loss = geometry(states, mb, full, 0, 1.0)[0]
+                    _, terms = geometry(states, mb, full, 0, 1.0)
+                    loss = sum(
+                        terms[k] * (stats["geo_corr"] / stats[k])
+                        for k in ("geo_corr", "geo_var", "geo_cov")
+                    )
                 else:
                     h, y, old, teacher = response_inputs(last, mb)
                     lp = (

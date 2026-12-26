@@ -695,3 +695,14 @@ Próg fixed NLL to +200% od oryginalnego kroku 0, czyli 3 × 0,67079 ≈ 2,01237
 Dopuszcza znaczną degradację. Pozostają progi pustych i uciętych odpowiedzi.
 Przy przekroczeniu progu po aktualizacji zapisujemy early_stop_NNNNN, jeśli
 wystarcza miejsca, bez zmiany rolling/latest. Zwykły eksport końcowy step_00250.
+
+### balance250-equal · geometria 1:1:1
+
+`bash run_v04.sh balance250-equal` zachowuje wznowienie 125–250 i ustawienia
+balance250-cov5, zmieniając skalowanie geometrii. W każdym kroku przebieg
+PowerOPD liczy bez gradientu średnie C, V, K dla korelacji, wariancji
+i kowariancji z całego batcha i wszystkich bloków. W przebiegu LINK
+stosujemy wspólne współczynniki 1, C/V, C/K z dolnym ograniczeniem
+każdej skali do 1e-8. Daje to równe wkłady do wartości LINK przy skalach
+powyżej tego progu. Normy gradientów LINK/PowerOPD/SFT nadal mają cele
+50/10/40 w blokach i embeddingu.

@@ -37,16 +37,24 @@ def terms(pred, target):
     )
 
 
-def geometry(states, mb, link, offset, weight, cov_weight=0.1):
+GEO_TERMS = ("geo_corr", "geo_var", "geo_cov")
+
+
+def equal_weights(stats):
+    # Detached PP6 batch means. Keep correlation as the reference unit.
+    scale = [max(stats[k], 1e-8) for k in GEO_TERMS]
+    return tuple(scale[0] / v for v in scale)
+
+
+def geometry(states, mb, link, offset, weight, cov_weight=0.1, coefficients=None):
     pred = project(states, mb, link)
     target = torch.cat([r["z"][0, offset : offset + len(pred)] for r in mb], 1).to(
         pred.device
     )
     scale = pred.size(1) / link["depth"]
     values = {k: v.sum() * scale for k, v in terms(pred, target).items()}
-    loss = weight * (
-        values["geo_corr"] + 0.1 * values["geo_var"] + cov_weight * values["geo_cov"]
-    )
+    coeff = coefficients if coefficients is not None else (1.0, 0.1, cov_weight)
+    loss = weight * sum(c * values[k] for c, k in zip(coeff, GEO_TERMS))
     return loss, dict(values, link_loss=loss.detach())
 
 

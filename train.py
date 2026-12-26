@@ -249,6 +249,7 @@ def main():
     p.add_argument("--replay-dir")
     p.add_argument("--replay-batch", type=int, default=8)
     p.add_argument("--replay-weight", type=float, default=0.2)
+    p.add_argument("--equal-geometry", action="store_true")
     p.add_argument("--geo-cov-weight", type=float, default=0.1)
     p.add_argument("--fixed-nll-factor", type=float, default=1.35)
     p.add_argument("--save-on-early-stop", action="store_true")
@@ -333,6 +334,8 @@ def main():
     if args.balance_gradients and (not v4 or args.balance_interval < 1
                                    or not 0 <= args.balance_ema < 1):
         p.error("Gradient balancing requires link-v4, positive interval and EMA in [0,1)")
+    if args.equal_geometry and not args.balance_gradients:
+        p.error("--equal-geometry requires --balance-gradients")
     if args.warm_start and not v4:
         p.error("--warm-start requires link-v4")
     start_step, initial = 0, {}
