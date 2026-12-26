@@ -603,3 +603,11 @@ z kroku 0. Nowy katalog i W&B, świeży AdamW i warmup, bez odtwarzania RNG
 generatora ani kopii FP32. Przy starcie i przed zapisem sprawdzamy wolne
 miejsce. Rezerwa to jedna kopia końcowa i 1 GiB. Rolling wymaga dodatkowo
 miejsca na nowy eksport. W kroku końcowym zapisujemy tylko step_00200.
+
+### v0.4 · geo75
+
+`bash run_v04.sh geo75` startuje od Run15 na 75 kroków. Wagi LINK 0,20,
+PowerOPD 1, SFT 0,01. Dla średnich wartości strat z kroków 59–62 wariantu
+bazowego daje to około 87%, 10% i 3% wartości sumy. Proporcje gradientów
+pozostają nieznane. Bez zmian w liczbie rozmów, LR i ochronie przed kolapsem.
+Porównanie po 75 krokach na tych samych promptach. Eksport końcowy step_00075.
