@@ -1,10 +1,11 @@
-"""Loopback HTTP. Binary BF16 targets per local batch, KL-only evaluation."""
+"""Loopback HTTP. Binary BF16 or FP32 targets per local batch, KL-only evaluation."""
 
 import argparse
 import json
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import torch
+import link_v3
 import torch.nn.functional as F
 from common import load_model
 from features import microbatches, capture, targets_for
@@ -34,10 +35,11 @@ def request(url, seqs, digest, targets=True):
             if targets:
                 layers, d = meta["shape"]
                 channels = meta.get("channels", 2)
-                buf = bytearray(channels * layers * n * d * 2)
+                dtype = {"bf16": torch.bfloat16, "fp32": torch.float32}[meta.get("dtype", "bf16")]
+                buf = bytearray(channels * layers * n * d * dtype.itemsize)
                 if response.readinto(buf) != len(buf):
                     raise IOError("Truncated teacher payload")
-                s["z"] = torch.frombuffer(buf, dtype=torch.bfloat16).reshape(channels, layers, n, d)
+                s["z"] = torch.frombuffer(buf, dtype=dtype).reshape(channels, layers, n, d)
         if response.read(1):
             raise ValueError("Excess teacher payload")
     return seqs
@@ -53,10 +55,15 @@ def score(model, link, rows, device, budget, targets):
                 len(r) != 16 or min(r) < 0 or max(r) >= head.weight.size(0) for r in s["top16"]
             ):
                 raise ValueError("Invalid student support")
+    white = link.get("version") == link_v3.VERSION
     for batch in microbatches(rows, budget, 32):
         states, aux, last, ids = capture(model, batch, device, extras=targets and "signals" in link, retain_states=targets)
         if targets:
-            z = targets_for(states, link, aux).cpu()
+            if white:
+                z = link_v3.project(states, batch, link).unsqueeze(0).cpu()
+            else:
+                z = targets_for(states, link, aux).cpu()
+            states.clear()
         # One host transfer for all sampled log probabilities in this microbatch.
         hidden, labels = [], []
         for b, s in enumerate(batch):
@@ -111,10 +118,13 @@ def server(port, model, link, device, budget):
                     raise ValueError("Wrong endpoint or adapter")
                 rows = payload["seqs"]
                 score(model, link, rows, device, budget, payload["targets"])
-                shape = list(link["hidden"]["basis"].shape[::2]) if payload["targets"] else None
+                shape = list(rows[0]["z"].shape[1::2]) if payload["targets"] else None
+                channels = rows[0]["z"].size(0) if payload["targets"] else 0
                 header = (
                     json.dumps(
-                        dict(logp=[r["logp"] for r in rows], shape=shape, channels=3 if "signals" in link else 2, top16=[r.get("scores") for r in rows]),
+                        dict(logp=[r["logp"] for r in rows], shape=shape, channels=channels,
+                             dtype="fp32" if link.get("version") == link_v3.VERSION else "bf16",
+                             top16=[r.get("scores") for r in rows]),
                         allow_nan=False,
                     ).encode()
                     + b"\n"
@@ -139,7 +149,11 @@ if __name__ == "__main__":
     p.add_argument("--port", type=int, default=30401)
     p.add_argument("--batch-tokens", type=int, default=2048)
     p.add_argument("--components", action="store_true")
+    p.add_argument("--white-conditional", action="store_true")
     a = p.parse_args()
-    link = load_link(a.link, "teacher", "cuda:0", a.teacher, components=a.components) if a.link else {"digest": "poweropd"}
+    if a.white_conditional:
+        link = link_v3.load(a.link, "teacher", "cuda:0", a.teacher)
+    else:
+        link = load_link(a.link, "teacher", "cuda:0", a.teacher, components=a.components) if a.link else {"digest": "poweropd"}
     model = load_model(a.teacher, "cuda:0")
     server(a.port, model, link, "cuda:0", a.batch_tokens).serve_forever()

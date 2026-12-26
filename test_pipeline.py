@@ -19,7 +19,7 @@ def worker(rank, store, path):
         "gloo", rank=rank, world_size=6, init_method="file://" + store, timeout=timedelta(seconds=45)
     )
     try:
-        for mode in ("link-v2", "link-top16", "link-poweropd", "link", "poweropd"):
+        for mode in ("link-v3", "link-v2", "link-top16", "link-poweropd", "link", "poweropd"):
             compare(rank, mode, path)
     except Exception:
         import traceback
@@ -111,6 +111,16 @@ def compare(rank, mode, path):
         for seq in seqs:
             seq["z"] = torch.randn(3, 2, 2, 4)
         ref.offset = 0
+    if mode == "link-v3":
+        link = dict(mean=torch.randn(16, 1, 16), offset=torch.randn(16, 2, 16),
+                    mu=torch.randn(16, 1, 16), white=torch.randn(16, 16, 16),
+                    anchors=torch.randn(16, 16, 4), keys={3: 0}, depth=16, count=4, sites=list(range(16)))
+        full = link.copy()
+        for k in ("mean", "offset", "mu", "white", "anchors"):
+            link[k] = full[k][stage.offset:pipeline.CUTS[rank+1]]
+        link["sites"] = list(range(len(stage.model.layers)))
+        for seq in seqs:
+            seq["z"] = torch.randn(1, 16, 2, 4)
     pairs = pipeline.masters(stage)
     total = 0.0
     def run():
@@ -125,7 +135,13 @@ def compare(rank, mode, path):
         stats = run()
     for mb in pipeline.microbatches(seqs, args.micro_tokens, args.micro_sequences):
         loss = 0.0
-        if mode == "link-v2":
+        if mode == "link-v3":
+            import link_v3
+            from probe_objectives import forward
+            for r in mb:
+                x, _ = forward(ref, r, 1)
+                loss += link_v3.local_loss(dict(enumerate(x[2::2])), [r], full, 0)
+        elif mode == "link-v2":
             states, aux, _, _ = pipeline.capture(ref, mb, "cpu", components=True)
             loss = components(ref, states, aux, mb, link, args, "cpu")[0]
         elif mode != "poweropd":
@@ -138,7 +154,7 @@ def compare(rank, mode, path):
             q = torch.distributions.Categorical(logits=ref.lm_head(h).gather(1, ids))
             p = torch.distributions.Categorical(logits=teacher)
             loss += 0.4 * torch.distributions.kl_divergence(q,p).sum()
-        elif mode != "link":
+        elif mode not in ("link", "link-v3"):
             last = pipeline.capture(ref, mb, "cpu")[2]
             h, y, s, t = response_inputs(last, mb)
             lp = ref.lm_head(h).float().log_softmax(-1).gather(1, y[:, None]).squeeze(1)

@@ -155,7 +155,7 @@ def build_model(args, device):
     for name, parameter in model.named_parameters():
         parameter.requires_grad_(
             not (
-                (args.objective == "link" and name.startswith(("lm_head", "model.norm.")))
+                (args.objective in ("link", "link-v3") and name.startswith(("lm_head", "model.norm.")))
                 or ".mlp.gate.weight" in name
             )
         )
@@ -232,7 +232,7 @@ def main():
     p.add_argument("--student", required=True)
     p.add_argument("--link")
     p.add_argument("--parallel", choices=["fsdp2", "pp6"], default="fsdp2")
-    p.add_argument("--objective", choices=["link", "poweropd", "link-poweropd", "link-top16", "link-v2"], default="link")
+    p.add_argument("--objective", choices=["link", "poweropd", "link-poweropd", "link-top16", "link-v2", "link-v3"], default="link")
     for term, default in [("hidden", 8.), ("attention", 6.), ("ffn", 25.), ("embedding", 50.), ("head", 50.)]:
         p.add_argument(f"--{term}-weight", type=float, default=default)
     p.add_argument("--relation-anchors", type=int, default=1024)
@@ -395,14 +395,21 @@ def main():
         p.error("Global batch must cover each training rank")
     if pp and world != 6:
         p.error("PP6 requires six training processes")
-    link = (
-        load_link(args.link, "student", device, components=args.objective == "link-v2") if args.objective != "poweropd" else {"digest": "poweropd"}
-    )
+    if args.objective == "link-v3":
+        import link_v3
+        start = dist.get_rank()
+        link = link_v3.load(args.link, "student", device, stage=pipeline.CUTS[start:start+2])
+        if link["depth"] != pipeline.CUTS[-1]:
+            raise ValueError("Wrong student depth for PP6")
+    elif args.objective == "poweropd":
+        link = {"digest": "poweropd"}
+    else:
+        link = load_link(args.link, "student", device, components=args.objective == "link-v2")
 
     def verify():
         if args.objective == "poweropd":
             return link["digest"]
-        data = torch.load(args.link, map_location="cpu", weights_only=True)
+        data = torch.load(args.link, map_location="cpu", weights_only=True, mmap=args.objective == "link-v3")
         if data["identity"]["student"] != identity(args.student):
             raise ValueError("Adapter belongs to a different student")
         return link["digest"]
@@ -439,7 +446,9 @@ def main():
         dist.all_reduce(total)
         n_train = int(total)
     log0(f"world {world}, trainable parameters {n_train / 1e9:.2f}B")
-    if args.objective in ("link-top16", "link-v2"):
+    if args.objective == "link-v3":
+        log0(f"pp6 White Conditional, local backward, frozen head/norm/routers, anchors={link['count']}, digest={args.link_digest}")
+    elif args.objective in ("link-top16", "link-v2"):
         log0(f"pp6 objective={args.objective}, student support, reverse KL weight={args.top16_weight}, trainable LM head + final norm, frozen routers, digest={args.link_digest}")
     else:
         log0(

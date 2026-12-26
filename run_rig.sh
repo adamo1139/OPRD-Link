@@ -30,6 +30,7 @@ LINK_ARGS=(--link "$ADAPTER")
 TEACHER_ARGS=()
 if [[ "$MODE" == train ]]; then
   case "$PARALLEL/$OBJECTIVE" in
+    pp6/link-v3) TEACHER_ARGS=(--white-conditional) ;;
     pp6/link-v2) TEACHER_ARGS=(--components) ;;
     pp6/poweropd) LINK_ARGS=() ;;
     pp6/link|pp6/link-top16|pp6/link-poweropd|fsdp2/link) ;;

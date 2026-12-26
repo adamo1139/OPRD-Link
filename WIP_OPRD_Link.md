@@ -1,6 +1,6 @@
 # OPRD-Link — gęsta destylacja geometrii reprezentacji między modelami językowymi o różnych architekturach
 
-**Projekt badania · v0.1 · 24 grudnia 2026 · do recenzji przed implementacją**
+**Stan na 26 grudnia 2026 · [v0.3 White Conditional](#v03-white-conditional) · poniżej zachowano projekt v0.1 i plan v0.2**
 
 ## Streszczenie
 
@@ -239,3 +239,118 @@ Dla wspólnego słownika planujemy osobne dopasowanie relacji kosinusowych
 między wierszami embed_tokens i między wierszami lm_head. Głowica będzie
 trenowalna. Sygnał OPD ma kontrolować rozkład wyjściowy. Dobór współczynników
 oraz wielkości partii pozostaje otwarty. D7 i D8 to pomiary diagnostyczne.
+
+## v0.3 White Conditional
+
+### Podstawa wyboru wariantu
+
+D16–D19, 26 grudnia 2026. D16 i D17 wykorzystują 64 odpowiedzi z D9
+i pełne macierze attention w blokach 1, 5, 8 i 16. D12 pokazał, że
+próbka 8192 współrzędnych może odwrócić znak cosinusa. D17 porównuje
+gradienty z czterema domenami po 32 przykłady. Norma zbiorczego gradientu
+attention wynosi 0,030291 dla Conditional i 0,000601 po wybieleniu.
+
+D16 podaje udział V w energii gradientu QKV. D18 mierzy efektywną rangę
+PR projekcji O dla pierwszych 16 odpowiedzi. Kolejne kolumny dotyczą
+gradientu, zmiany wag głównych FP32 oraz różnicy wag po konwersji do BF16.
+
+| Blok | V Conditional | V White Conditional | PR O Conditional, grad | PR O White, grad | PR O White, Adam | PR O White, BF16 |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 98,88% | 99,56% | 1,07 | 1,07 | 7,66 | 349,20 |
+| 5 | 84,28% | 92,37% | 3,48 | 17,32 | 18,84 | 708,32 |
+| 8 | 79,09% | 85,67% | 4,38 | 17,18 | 19,10 | 758,41 |
+| 16 | 85,10% | 61,97% | 1,60 | 5,50 | 6,91 | 202,55 |
+
+Dla Q w bloku 8 PR White Conditional zmienia się z 1,28 przez 15,65
+do 4,74. Zaokrąglenie może zmieniać rangę w obu kierunkach.
+
+D19 mierzy pojedynczy odwracalny krok AdamW z LR 5e-6 na Run15.
+Średnie zmiany względem Run15 obejmują po 16 przykładów testowych
+z matematyki, logiki, kodu i czatu. Ujemna zmiana oznacza niższą stratę.
+Procent zmian BF16 odnosi się do parametrów otrzymujących gradient.
+
+| Wariant | Zmienione % | Δ forward KL | Δ NLL |
+|---|---:|---:|---:|
+| CKA | 2,31368 | −0,000166 | −0,000491 |
+| PowerOPD | 2,64664 | −0,000331 | −0,000270 |
+| Pool0 | 0,47836 | −0,000457 | −0,001116 |
+| Conditional | 0,20577 | −0,000630 | −0,000971 |
+| White Pool0 | 0,24782 | +0,000142 | −0,000401 |
+| White Conditional | 0,08131 | −0,001473 | −0,002121 |
+| Local Mix | 0,34941 | −0,000542 | −0,000223 |
+| CKA Mix | 1,82119 | +0,000000071 | +0,000461 |
+| White Mix | 0,16727 | −0,001219 | −0,001128 |
+
+| White Conditional | Δ forward KL [CI95] | Δ NLL [CI95] |
+|---|---:|---:|
+| Matematyka | −0,002212 [−0,004424, +0,000092] | −0,003864 [−0,006699, −0,000977] |
+| Logika | −0,002655 [−0,006241, +0,000935] | −0,002350 [−0,007992, +0,002622] |
+| Kod | +0,000218 [−0,000856, +0,001348] | +0,000047 [−0,001256, +0,001453] |
+| Czat | −0,001245 [−0,002365, −0,000158] | −0,002320 [−0,004236, −0,000426] |
+
+Przedziały bootstrap są osobne dla każdej metryki, bez korekty wielokrotnych
+porównań. Przykłady współdzielą szablony. Pomiary kontrolne D15 i D19 różnią
+się między przebiegami. Przyczyna pozostaje otwarta. Wynik Łodygi po 100
+krokach pozostaje do zmierzenia.
+
+### Strata i przepływ gradientu
+
+Każdy model zachowuje pełną szerokość, 2048 dla Run15 i 4096 dla Instruktora
+Lotnictwa 7B 2. Plan conditional D9 przypisuje kolejnym blokom ucznia
+wyjścia bloków nauczyciela 1, 3, 4, 6, 7, 8, 10, 11, 12, 13, 14, 22,
+25, 29, 36 i 40. Liczymy stany po bloku, przed końcową normalizacją.
+
+Dla każdego miejsca i każdego modelu odejmujemy średnią globalną oraz
+poprawkę zależną od ID tokenu. D9 używa 1024 najczęstszych ID i wygładzania
+o sile 8 obserwacji. Dla pozostałych ID poprawka wynosi zero. Z uzyskanych
+reszt na 256 odpowiedziach kalibracyjnych estymujemy średnią μ i kowariancję Σ.
+Dla wektorów wierszowych stosujemy
+
+$$
+LL^T=Σ+0.1\,\mathrm{tr}(Σ)I/d,\qquad u(x)=\mathrm{normalize}((x-μ)L^{-T}).
+$$
+
+Każdy token odpowiedzi opisuje 128 iloczynów skalarnych z tak samo
+przekształconymi kotwicami D9. Minimalizujemy średni kwadrat różnic
+między uczniem i nauczycielem po wszystkich tokenach odpowiedzi, blokach
+ucznia i kotwicach. Pomijamy prompt i padding. Adapter i cele są w FP32.
+Kalibracja odtwarza statystyki z danych D9 raz przed treningiem.
+
+Każdy blok poza pierwszym otrzymuje odłączone wejście. Pierwszy blok
+przekazuje gradient do embed_tokens. Routery, końcowa norma i lm_head
+pozostają zamrożone. PP6 przesyła aktywacje do kolejnego etapu, po czym
+wykonuje lokalny backward bez odsyłania gradientów aktywacji. Zachowujemy
+globalny clipping i synchronizację wag z SGLang. KL służy do monitorowania.
+W tym wariancie wyłączamy PCA, Procrustesa, osobne straty attention i FFN,
+Top16 oraz PowerOPD.
+
+### Uruchomienie na riggu
+
+Najpierw kalibracja i trzy kroki bez zapisu wag.
+
+```bash
+ROOT=/media/nvme_2tb/maked/poziomka_link
+PY=/media/nvme_2tb/maked/poziomka_oprd_bridge/.venv-train/bin/python
+export LINK_ADAPTER="$ROOT/adapter/white-v03.pt"
+"$PY" -u link_v3.py --d9 "$ROOT/diagnostics-v03-20261225-230836" \
+  --devices cuda:1 cuda:2 --work cuda:3 --ridge 0.1 --out "$LINK_ADAPTER"
+
+LINK_PARALLEL=pp6 LINK_OBJECTIVE=link-v3 \
+LINK_OUT="$ROOT/runs/smoke-white-v03-$(date +%Y%m%d-%H%M%S)" \
+bash run_rig.sh train --steps 3 --global-batch-size 64 --micro-sequences 4 \
+  --lr 1e-5 --warmup-steps 5 --eval-n 8 --no-checkpoints
+```
+
+Po sprawdzeniu smoke uruchamiamy 100 kroków od Run15 w nowym katalogu.
+AdamW utrzymuje wagi główne w FP32. Przy wymianie rolling potrzebne
+jest miejsce na dwie kopie wag. Zalecany zapas na riggu to 50 GB.
+
+```bash
+ROOT=/media/nvme_2tb/maked/poziomka_link
+LINK_ADAPTER="$ROOT/adapter/white-v03.pt" LINK_PARALLEL=pp6 LINK_OBJECTIVE=link-v3 \
+LINK_OUT="$ROOT/runs/white-v03-100steps-$(date +%Y%m%d-%H%M%S)" \
+bash run_rig.sh train --steps 100 --global-batch-size 64 --micro-sequences 4 \
+  --lr 1e-5 --warmup-steps 5 --weight-decay 0 --grad-clip 1 \
+  --eval-every 50 --eval-n 200 --rolling-save-every 25 --save-every 100 \
+  --wandb-project poziomka-oprd-link
+```

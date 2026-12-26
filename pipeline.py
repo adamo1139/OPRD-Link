@@ -31,9 +31,32 @@ def partition(model, rank, args, cuts=CUTS):
         decoder.norm = torch.nn.Identity()
     elif args.objective in ("link-top16", "link-v2"):
         model.lm_head.opd_chunk_tokens = args.opd_logit_chunk
-    elif args.objective != "link":
+    elif args.objective not in ("link", "link-v3"):
         patch_opd_head(model.lm_head, args.opd_logit_chunk, "power", args.power_alpha)
+    if args.objective == "link-v3":
+        # Keep hooks installed for non-reentrant checkpoint recomputation.
+        for layer in decoder.layers[1:]:
+            layer.register_forward_pre_hook(detach_block, with_kwargs=True)
     return model
+
+
+def detach_block(module, args, kwargs):
+    if args:
+        return (args[0].detach(), *args[1:]), kwargs
+    return args, dict(kwargs, hidden_states=kwargs["hidden_states"].detach())
+
+
+def local_schedule(batches, forward, allocate, progress):
+    """Only forward activations cross stage boundaries."""
+    rank, world = dist.get_rank(), dist.get_world_size()
+    for i, mb in enumerate(batches):
+        x = exchange(rank - 1, incoming=allocate(mb)) if rank else None
+        y, loss = forward(mb, x)
+        if rank + 1 < world:
+            exchange(rank + 1, outgoing=y)
+        loss.backward()
+        del y, loss, x
+        progress(i + 1, len(batches))
 
 
 def masters(model):
@@ -142,6 +165,10 @@ def stage_loss(model, mb, x, link, args, device):
     states, aux, last, _ = capture(model, mb, device, inputs=x, retain_states=use_link, components=v2)
     loss = None
     stats = {}
+    if args.objective == "link-v3":
+        from link_v3 import local_loss
+        loss = local_loss(states, mb, link, model.offset)
+        return last, loss, {"link_loss": loss.detach(), "white_conditional_mse": loss.detach()}
     if use_link:
         if v2:
             from link_v2 import components
@@ -172,13 +199,15 @@ def train_pipeline(model, seqs, link, args, device, progress):
     batches = microbatches(seqs, args.micro_tokens, args.micro_sequences)
     tokens = sum(len(s["ids"]) - s["start"] for s in seqs)
     keys = ["loss"]
-    if args.objective != "poweropd":
+    if args.objective == "link-v3":
+        keys += ["link_loss", "white_conditional_mse"]
+    elif args.objective != "poweropd":
         keys += ["link_loss"] + [
             q + "_" + k
             for q in link.get("signals", ("hidden", "delta"))
             for k in ("global_distance", "channel_distance", "norm_error")
         ]
-    if args.objective != "link":
+    if args.objective not in ("link", "link-v3"):
         keys.append("top16_kl" if args.objective in ("link-top16", "link-v2") else "opd_surrogate")
         keys += ["student_nll", "teacher_nll", "train_rollout_logp_abs_diff"]
     if args.objective == "link-v2":
@@ -209,7 +238,8 @@ def train_pipeline(model, seqs, link, args, device, progress):
             device=device,
         )
 
-    schedule(batches, forward, allocate, progress)
+    execute = local_schedule if args.objective == "link-v3" else schedule
+    execute(batches, forward, allocate, progress)
     dist.all_reduce(sums)
     if not sums.isfinite().all():
         raise FloatingPointError("Nonfinite pipeline metrics")
@@ -236,12 +266,17 @@ def run_batch(model, seqs, link, args, device, progress, control):
         s["t_logp"] = lp
     if use_link:
         # Broadcast each target once. Keep the full batch in host memory only.
-        layers = link["hidden"]["plan"].size(1)
-        dim = link["hidden"]["rotation"].size(-1)
+        if args.objective == "link-v3":
+            channels, layers, dim = 1, link["depth"], link["count"]
+        else:
+            channels = len(link.get("signals", ("hidden", "delta")))
+            layers = link["hidden"]["plan"].size(1)
+            dim = link["hidden"]["rotation"].size(-1)
+        dtype = torch.float32 if args.objective == "link-v3" else torch.bfloat16
         for s in seqs:
-            shape = (len(link.get("signals", ("hidden", "delta"))), layers, len(s["t_logp"]), dim)
-            z = s["z"].to(device) if rank == 0 else torch.empty(shape, device=device, dtype=torch.bfloat16)
-            if z.shape != shape:
+            shape = (channels, layers, len(s["t_logp"]), dim)
+            z = s["z"].to(device) if rank == 0 else torch.empty(shape, device=device, dtype=dtype)
+            if z.shape != shape or z.dtype != dtype:
                 raise ValueError("Wrong target shape")
             dist.broadcast(z, src=0)
             if rank:

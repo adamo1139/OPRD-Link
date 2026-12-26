@@ -43,6 +43,7 @@ def summary(run):
     changes = []
     for key in (
         "loss",
+        "white_conditional_mse",
         "hidden_global_distance",
         "hidden_channel_distance",
         "hidden_norm_error",
@@ -83,7 +84,10 @@ def summary(run):
     warmup = args.get("warmup_steps")
     if warmup is None:
         warmup = int(steps * args["warmup"])
-    if mode == "link-v2":
+    if mode == "link-v3":
+        method = "OPRD-Link v0.3 White Conditional"
+        details.append(f"Frozen Link SHA-256 `{args['link_digest']}`. Full-width whitened conditional token similarities, local backward per block.")
+    elif mode == "link-v2":
         method = "OPRD-Link v0.2 + Top16"
         details.append(
             f"Frozen Link SHA-256 `{args['link_digest']}`. Hidden weight {args['hidden_weight']:g}, "
@@ -98,7 +102,7 @@ def summary(run):
         )
     if mode in ("link-top16", "link-v2"):
         details.append(f"Joint reverse KL on the student's renormalized top 16 with coefficient {args['top16_weight']:g}. Trainable final normalization and output head.")
-    elif mode != "link":
+    elif mode not in ("link", "link-v3"):
         details.append(
             f"Sampled-token PowerOPD with alpha {args['power_alpha']:g} and coefficient {args['power_weight'] if mode == 'link-poweropd' else 1:g}. The final normalization and output head were trainable."
         )
