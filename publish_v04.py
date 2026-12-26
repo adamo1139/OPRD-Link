@@ -27,7 +27,7 @@ def card(run, args):
                 break
         else:
             raise ValueError("Missing step 100 evaluation")
-    return f"""---
+    text = f"""---
 language: pl
 base_model: cpral/poziomka_instruct_eksperyment_bieg15_5214
 tags:
@@ -53,6 +53,26 @@ K3 {row["kl_k3"]:.5f}, truncation {row["truncated"]:.2%} and blank
 responses {row["blank_fraction"]:.2%}. Fixed-prefix NLL was {row["fixed_nll"]:.5f}.
 
 [Training code](https://github.com/adamo1139/OPRD-Link)
+"""
+
+    return text + EVALUATION
+
+
+EVALUATION = """
+## Łodyga evaluation
+
+Three evaluations of the same checkpoint scored 2.00, 2.40 and 2.42
+(mean 2.27, sample SD 0.24). All runs are included. Turn scores were
+2.53 and 2.02. The language detector classified 91% of turns as Polish.
+There were no empty turns.
+
+| Model | Writing | Roleplay | Reasoning | Math | Code | Extraction | STEM | Humanities |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Run15 | 3.12 | 3.52 | 2.05 | 1.72 | 0.95 | 0.93 | 2.50 | 3.20 |
+| v0.4 step 100 | 3.38 | 3.92 | 1.73 | 1.33 | 0.63 | 1.25 | 2.46 | 3.47 |
+
+The overall difference from Run15 (2.25) is small relative to the spread.
+The combined training recipe includes SFT replay throughout.
 """
 
 

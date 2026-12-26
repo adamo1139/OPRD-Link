@@ -641,3 +641,20 @@ podzielona przez sumę ważonych norm przed dodaniem wektorów, clippingiem i
 AdamW. Kierunki mogą się znosić. Pole loss pokazuje sumę trzech nieważonych
 strat do diagnostyki. Dla różnych współczynników w każdym bloku nie istnieje
 jedna wspólna ważona suma tych strat opisująca aktualizację.
+
+### Łodyga · v0.4 ze stałymi wagami, krok 100
+
+Trzy oceny jednego checkpointu dały 2,00 / 2,40 / 2,42. Uwzględniamy wszystkie.
+Średnia 2,27, SD 0,24, tury 2,53 i 2,02, polszczyzna 91%, pustych tur 0.
+Run15 osiągnął 2,25, a WC1000 po SFT20k 2,47. Rozrzut ocen przekracza różnicę
+średnich v0.4 i Run15. Nie zaobserwowano kolapsu do kroku 100. W v0.3
+gwałtowny wzrost ucięć wystąpił między pomiarami 100 i 200.
+
+| Model | Piśm. | Role | Wnios. | Mat. | Kod | Ekstr. | Ścisłe | Human. |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Run15 | 3,12 | 3,52 | 2,05 | 1,72 | 0,95 | 0,93 | 2,50 | 3,20 |
+| v0.4-100 | 3,38 | 3,92 | 1,73 | 1,33 | 0,63 | 1,25 | 2,46 | 3,47 |
+
+Trening obejmował 6400 odpowiedzi i 800 rozmów SFT. Osobnej naprawy po
+treningu nie było. Porównanie z WC1000 + SFT20k zmienia jednocześnie
+geometrię, sposób propagacji gradientów, długość treningu i dawkę SFT.
