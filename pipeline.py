@@ -186,6 +186,8 @@ def stage_loss(model, mb, x, link, args, device):
         else:
             loss, stats = geometry_loss(states, mb, link, args, device, model.offset)
         stats["link_loss"] = loss.detach()
+    if getattr(args, "balance_term", None) == "link":
+        return last, loss, stats
     if model.is_last and args.objective not in ("link", "link-v3"):
         h, labels, old, teacher = response_inputs(last, mb)
         if args.objective in ("link-top16", "link-v2"):
@@ -193,7 +195,7 @@ def stage_loss(model, mb, x, link, args, device):
             stats["top16_kl"] = opd.detach()
             loss = loss + args.top16_weight * opd
         else:
-            if args.objective == "link-v4":
+            if args.objective == "link-v4" or getattr(args, "balance_term", None) == "power":
                 from opd_loss import head_loss_forward
                 opd, logp = head_loss_forward(model.lm_head, h, labels, old, teacher)
             else:
@@ -271,7 +273,7 @@ def train_pipeline(model, seqs, link, args, device, progress):
     )
 
 
-def run_batch(model, seqs, link, args, device, progress, control):
+def run_batch(model, seqs, link, args, device, progress, control, *, balance=None, rows=None):
     start = time.monotonic()
     use_link = args.objective != "poweropd"
     rank = dist.get_rank()
@@ -302,7 +304,10 @@ def run_batch(model, seqs, link, args, device, progress, control):
             if rank:
                 s["z"] = z.cpu()
     elapsed = time.monotonic() - start
-    stats = train_pipeline(model, seqs, link, args, device, progress)
+    if balance is None:
+        stats = train_pipeline(model, seqs, link, args, device, progress)
+    else:
+        stats = balance.train(model, seqs, link, args, device, progress, rows, control)
     for s in seqs:
         s.pop("z", None)
     if args.objective in ("poweropd", "link-poweropd", "link-v3-poweropd", "link-v4"):

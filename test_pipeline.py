@@ -206,6 +206,9 @@ def compare(rank, mode, path):
     torch.testing.assert_close(
         norm, torch.nn.utils.clip_grad_norm_(ref.parameters(), 1.0), rtol=1e-4, atol=1e-5
     )
+    if mode == "link-v4":
+        from test_grad_balance import compare_balanced
+        compare_balanced(stage, pairs, ref, args, seqs, rows, link, full)
     state = dict(pipeline.stream(stage, "cpu", dist.group.WORLD, export=True))
     if rank == 0:
         assert set(state) == set(ref.state_dict())

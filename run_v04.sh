@@ -12,7 +12,8 @@ replay=0.2
 steps=200
 case "${1:-}" in
   smoke) settings=(--steps 3 --eval-n 16 --no-checkpoints) ;;
-  train|warm|geo75)
+  balance-smoke) settings=(--steps 3 --eval-n 16 --no-checkpoints --balance-gradients --balance-interval 2) ;;
+  train|warm|geo75|balance75)
     if [[ "$1" == geo75 ]]; then
       geo=0.20
       replay=0.01
@@ -24,6 +25,10 @@ case "${1:-}" in
     fi
     settings=(--steps "$steps" --eval-n 64 --rolling-save-every 25 --save-every "$steps"
                    --wandb-project poziomka-oprd-link)
+    if [[ "$1" == balance75 ]]; then
+      settings=(--steps 75 --eval-n 64 --rolling-save-every 25 --save-every 75
+                --wandb-project poziomka-oprd-link --balance-gradients)
+    fi
     if [[ "$1" == warm ]]; then settings+=(--warm-start); fi
     "${LINK_PY:-$ASSETS/.venv-train/bin/python}" -c '
 import sys
@@ -31,8 +36,12 @@ from link_v4 import checkpoint_budget
 if not checkpoint_budget(*sys.argv[1:], rolling=True):
     print("Low disk space. Reserving space for final weights only.")
 ' "$ROOT" "$LINK_STUDENT" ;;
-  *) echo "Usage: bash run_v04.sh smoke|train|geo75|warm RUN_DIR" >&2; exit 2 ;;
+  *) echo "Usage: bash run_v04.sh smoke|train|geo75|balance-smoke|balance75|warm RUN_DIR" >&2; exit 2 ;;
 esac
+if [[ "$1" == balance* ]]; then
+  geo=1
+  replay=1
+fi
 for f in "$LINK_ADAPTER" "$LINK_STUDENT/config.json" "$DATA"/{manifest.json,train.jsonl,val.jsonl}; do
   [[ -s "$f" ]] || { echo "Missing $f" >&2; exit 1; }
 done

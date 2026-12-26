@@ -240,6 +240,9 @@ def main():
     p.add_argument("--relation-active", type=int, default=2048)
     p.add_argument("--warmup-steps", type=int)
     p.add_argument("--top16-weight", type=float, default=1.0)
+    p.add_argument("--balance-gradients", action="store_true")
+    p.add_argument("--balance-interval", type=int, default=10)
+    p.add_argument("--balance-ema", type=float, default=0.95)
     p.add_argument("--warm-start", action="store_true", help="LINK v4 rolling weights only, fresh optimizer")
     p.add_argument("--replay-dir")
     p.add_argument("--replay-batch", type=int, default=8)
@@ -322,6 +325,9 @@ def main():
     args = p.parse_args()
     pp = args.parallel == "pp6"
     v4 = args.objective == "link-v4"
+    if args.balance_gradients and (not v4 or args.warm_start or args.balance_interval < 1
+                                   or not 0 <= args.balance_ema < 1):
+        p.error("Gradient balancing requires fresh link-v4, positive interval and EMA in [0,1)")
     if args.warm_start and not v4:
         p.error("--warm-start requires link-v4")
     start_step, initial = 0, {}
@@ -464,6 +470,11 @@ def main():
     model = build_model(args, device)
     pairs = pipeline.masters(model) if pp else []
     params = [m for _, m in pairs] if pp else [p for p in model.parameters() if p.requires_grad]
+    balance = None
+    if args.balance_gradients:
+        from grad_balance import BlockBalance
+        balance = BlockBalance(model, pairs, args.balance_interval, args.balance_ema)
+        log0("Blockwise gradient targets LINK/Power/SFT 85/10/5, head and norm 0/2/1")
     n_train = sum(p.numel() for p in params)  # DTensor: numel globalny
     if pp:
         total = torch.tensor(n_train, device=device)
@@ -647,11 +658,14 @@ def main():
                 torch.cuda.synchronize(device)
                 log0(f"STEP {step}: TRAIN microbatch {k}/{count}, elapsed={time.time() - t0:.1f}s")
 
+        extra = {}
+        if balance:
+            extra = dict(balance=balance, rows=rank0_call(lambda: replay_rows(step)))
         stats = (pipeline.run_batch if pp else run_batch)(
-            model, seqs, link, args, device, progress, control
+            model, seqs, link, args, device, progress, control, **extra
         )
         t_roll += stats.pop("teacher_seconds")
-        if v4:
+        if v4 and not balance:
             rows = rank0_call(lambda: replay_rows(step))
             ce = replay_batch(model, rows, device, args, True, weight=args.replay_weight)
             stats.update(replay_nll=ce["loss"], replay_targets=ce["targets"],
@@ -730,7 +744,7 @@ def main():
                 }
             )
             m["alloc_retries_max"] = int(memory[2])
-            print(json.dumps(m), flush=True)
+            print(json.dumps({k:v for k,v in m.items() if not k.startswith("balance/")}), flush=True)
             record(m)
         if step % args.eval_every == 0 or step == args.steps:
             evaluate(step)

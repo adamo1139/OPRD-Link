@@ -611,3 +611,33 @@ PowerOPD 1, SFT 0,01. Dla średnich wartości strat z kroków 59–62 wariantu
 bazowego daje to około 87%, 10% i 3% wartości sumy. Proporcje gradientów
 pozostają nieznane. Bez zmian w liczbie rozmów, LR i ochronie przed kolapsem.
 Porównanie po 75 krokach na tych samych promptach. Eksport końcowy step_00075.
+
+### v0.4.1 · balansowanie gradientów PP6
+
+`bash run_v04.sh balance-smoke` wykonuje 3 kroki z pomiarem w 1 i 3, bez
+zapisu. `bash run_v04.sh balance75` startuje osobno z Run15. Pilot wykonuje
+75 kroków z pomiarem w 1, 11, 21, …, 71. Walidacja i zapis co 25 kroków.
+Pozostają LR 5e-6, zamrożone routery, 64 odpowiedzi i 8 rozmów replay.
+
+Każdy krok ma osobne przebiegi ucznia dla PowerOPD, LINK i SFT. Dwa pierwsze
+korzystają z tej samej generacji i odpowiedzi nauczyciela. Sumujemy gradienty
+FP32 po mikrobatchach każdego celu przed skalowaniem. Przechowujemy sumę
+ważoną i bieżący gradient. Rozdzielenie celów kosztuje dodatkowy przebieg
+ucznia w każdym kroku. Statystyki routerów uwzględniają oba przebiegi rolloutów.
+
+Grupy to embedding, każdy blok osobno, końcowa norma i LM head. Dla każdej
+grupy i celu mierzymy normę L2. Docelowe proporcje LINK/PowerOPD/SFT wynoszą
+85/10/5 dla embeddingu i bloków oraz 0/2/1 dla normy i głowicy. Współczynnik
+to ułamek docelowy razy początkowa norma PowerOPD grupy podzielona przez EMA
+normy danego celu. Przy zerowej normie PowerOPD skalę ustala pierwszy niezerowy
+cel. EMA zaczyna od pierwszego pomiaru, później zachowuje 95% poprzedniej
+wartości. Normy ≤ 1e-12 pomijamy. Po inicjalizacji zmiana współczynnika mieści
+się w zakresie ×0,5 do ×2. Między pomiarami współczynniki są stałe.
+
+W metrics.jsonl i W&B zapisujemy np. balance/block08/link_norm, link_weight
+i link_share z tym samym prefiksem. grad_share_link, grad_share_power i
+grad_share_sft to średnie udziałów z 16 bloków. Udział to ważona norma
+podzielona przez sumę ważonych norm przed dodaniem wektorów, clippingiem i
+AdamW. Kierunki mogą się znosić. Pole loss pokazuje sumę trzech nieważonych
+strat do diagnostyki. Dla różnych współczynników w każdym bloku nie istnieje
+jedna wspólna ważona suma tych strat opisująca aktualizację.
