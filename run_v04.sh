@@ -1,0 +1,24 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+ROOT=${LINK_ROOT:-/media/nvme_2tb/maked/poziomka_link}
+ASSETS=${LINK_ASSETS:-/media/nvme_2tb/maked/poziomka_oprd_bridge}
+export LINK_STUDENT="$ASSETS/models/poziomka_instruct_eksperyment_bieg15_5214."
+export LINK_ADAPTER="$ROOT/adapter/white-v03.pt"
+export LINK_PARALLEL=pp6 LINK_OBJECTIVE=link-v4
+DATA=${SFT_DATA:-$ROOT/data/d22-v8-jakosc50-off-20k}
+case "${1:-}" in
+  smoke) settings=(--steps 3 --eval-n 16 --no-checkpoints) ;;
+  train) settings=(--steps 200 --eval-n 64 --rolling-save-every 25 --save-every 200
+                   --wandb-project poziomka-oprd-link) ;;
+  *) echo "Usage: bash run_v04.sh smoke|train" >&2; exit 2 ;;
+esac
+for f in "$LINK_ADAPTER" "$LINK_STUDENT/config.json" "$DATA"/{manifest.json,train.jsonl,val.jsonl}; do
+  [[ -s "$f" ]] || { echo "Missing $f" >&2; exit 1; }
+done
+export LINK_OUT="$ROOT/runs/link-v04-$1-$(date +%Y%m%d-%H%M%S)"
+echo "$LINK_OUT"
+exec bash run_rig.sh train --global-batch-size 64 --micro-sequences 4 --micro-tokens 2048 \
+  --lr 5e-6 --warmup-steps 5 --lr-schedule constant --weight-decay 0 --grad-clip 1 \
+  --power-alpha 10 --power-weight 1 --geo-weight 0.02 --eval-every 25 \
+  --replay-dir "$DATA" --replay-batch 8 --replay-weight 0.2 "${settings[@]}"

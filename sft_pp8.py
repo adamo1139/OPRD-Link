@@ -14,7 +14,6 @@ from torch.utils.checkpoint import checkpoint
 import pipeline
 from common import read_jsonl
 from geometry import file_hash
-from train import build_model, export_hf
 from training_utils import publish_rolling_checkpoint, wandb_metrics
 
 
@@ -22,7 +21,7 @@ def ce(head, h, y):
     return F.cross_entropy(head(h).float(), y, reduction="sum")
 
 
-def batch(model, rows, device, opt, training):
+def batch(model, rows, device, opt, training, weight=1.0):
     model.train(training)
     batches = pipeline.microbatches(rows, opt.micro_tokens, opt.micro_sequences)
     count = sum(len(r["targets"]) for r in rows)
@@ -66,7 +65,7 @@ def batch(model, rows, device, opt, training):
                 else ce(model.lm_head, z, y)
             )
         total.add_(loss.detach())
-        return h, loss / count
+        return h, loss / count * weight
 
     if training:
         pipeline.schedule(batches, forward, allocate, lambda i, n: None)
@@ -104,6 +103,7 @@ def read_split(folder, info, key):
 
 
 def main():
+    from train import build_model, export_hf
     p = argparse.ArgumentParser(description=__doc__)
     for name in ("student", "data", "out"):
         p.add_argument("--" + name, required=True)

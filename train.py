@@ -240,6 +240,10 @@ def main():
     p.add_argument("--relation-active", type=int, default=2048)
     p.add_argument("--warmup-steps", type=int)
     p.add_argument("--top16-weight", type=float, default=1.0)
+    p.add_argument("--replay-dir")
+    p.add_argument("--replay-batch", type=int, default=8)
+    p.add_argument("--replay-weight", type=float, default=0.2)
+    p.add_argument("--geo-weight", type=float, default=0.02)
     p.add_argument("--power-alpha", type=float, default=10.0)
     p.add_argument("--power-weight", type=float, help="Defaults to 0.001 for link-v3-poweropd, 1 otherwise")
     p.add_argument("--opd-logit-chunk", type=int, default=128)
@@ -316,6 +320,13 @@ def main():
     p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
     pp = args.parallel == "pp6"
+    v4 = args.objective == "link-v4"
+    if v4:
+        from link_v4 import replay_data, stop_reason
+        from sft_pp8 import batch as replay_batch
+        if not (args.replay_dir and args.eval_n > 0 and args.replay_batch > 0
+                and 0 < args.replay_weight < np.inf and 0 < args.geo_weight < np.inf):
+            p.error("LINK v4 requires --replay-dir, evaluation and positive batch and weights")
     if args.power_weight is None:
         args.power_weight = 0.001 if args.objective == "link-v3-poweropd" else 1.0
     if args.warmup_steps is not None and args.warmup_steps < 0:
@@ -493,6 +504,21 @@ def main():
         ro = Rollouts(args, tok)
 
     rank0_call(setup_rollouts)
+    replay = None
+    if v4:
+        def setup_replay():
+            nonlocal replay
+            replay, validation = replay_data(args)
+            return validation
+
+        fixed = rank0_call(setup_replay)
+        log0(f"Global PP6 backward, geometry={args.geo_weight}, replay={args.replay_batch} "
+             f"weight={args.replay_weight}, fixed eval={len(fixed)}")
+
+        def replay_rows(step):
+            start = (step - 1) * args.replay_batch
+            return [replay[i % len(replay)] for i in range(start, start + args.replay_batch)]
+
     sender = None
 
     def setup_sync():
@@ -549,6 +575,8 @@ def main():
                 values.update(charts.plots(wandb.plot))
             wb.log(values)
 
+    initial = {}
+
     def evaluate(step):
         if not args.eval_n:
             return
@@ -560,7 +588,10 @@ def main():
                 targets=False,
             )
         )
-        if rank == 0:
+        if v4:
+            fixed_nll = replay_batch(model, fixed, device, args, False)["loss"]
+
+        def report():
             m = {
                 "step": step,
                 "eval": True,
@@ -568,8 +599,23 @@ def main():
                 "len": float(np.mean([len(s["ids"]) - s["start"] for s in seqs])),
                 "truncated": float(np.mean([s["finish"] == "length" for s in seqs])),
             }
+            reason = None
+            if v4:
+                blank = sum(not tok.decode(s["ids"][s["start"]:], skip_special_tokens=True).strip()
+                            for s in seqs)
+                m.update(fixed_nll=fixed_nll, blank_fraction=blank / len(seqs))
+                if step == 0:
+                    initial.update(m)
+                reason = stop_reason(initial, m)
+                if reason:
+                    (out / "early_stop.json").write_text(json.dumps(dict(reason=reason, metrics=m)))
             print("EVAL", json.dumps(m), flush=True)
             record(m)
+            return reason
+
+        reason = rank0_call(report)
+        if reason:
+            raise RuntimeError(f"Early stop at step {step} before checkpoint save: {reason}")
 
     evaluate(0)
     for step in range(1, args.steps + 1):
@@ -595,6 +641,12 @@ def main():
             model, seqs, link, args, device, progress, control
         )
         t_roll += stats.pop("teacher_seconds")
+        if v4:
+            rows = rank0_call(lambda: replay_rows(step))
+            ce = replay_batch(model, rows, device, args, True, weight=args.replay_weight)
+            stats.update(replay_nll=ce["loss"], replay_targets=ce["targets"],
+                         replay_weighted=args.replay_weight * ce["loss"])
+            stats["loss"] += stats["replay_weighted"]
         log0(f"STEP {step}: OPTIMIZER start")
         grad_norm = (
             pipeline.clip(params, args.grad_clip)

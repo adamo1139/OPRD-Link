@@ -10,7 +10,8 @@ from opd_loss import patch_opd_head, response_inputs, reward_stats, top16_loss
 from teacher_server import request
 from weight_sync import checkpoint_tensor, full_bf16
 
-WHITE = ("link-v3", "link-v3-poweropd")
+LOCAL_WHITE = ("link-v3", "link-v3-poweropd")
+WHITE = (*LOCAL_WHITE, "link-v4")
 PP8_CUTS = tuple(range(0, 17, 2))
 CUTS = (0, 3, 6, 9, 12, 14, 16)
 
@@ -33,9 +34,13 @@ def partition(model, rank, args, cuts=CUTS):
         decoder.norm = torch.nn.Identity()
     elif args.objective in ("link-top16", "link-v2"):
         model.lm_head.opd_chunk_tokens = args.opd_logit_chunk
+    elif args.objective == "link-v4":
+        model.lm_head.opd_chunk_tokens = args.opd_logit_chunk
+        model.lm_head.opd_reward = "power"
+        model.lm_head.power_alpha = args.power_alpha
     elif args.objective not in ("link", "link-v3", "sft"):
         patch_opd_head(model.lm_head, args.opd_logit_chunk, "power", args.power_alpha)
-    if args.objective in WHITE:
+    if args.objective in LOCAL_WHITE:
         # Keep hooks installed for non-reentrant checkpoint recomputation.
         for layer in decoder.layers[1:]:
             layer.register_forward_pre_hook(detach_block, with_kwargs=True)
@@ -167,7 +172,10 @@ def stage_loss(model, mb, x, link, args, device):
     states, aux, last, _ = capture(model, mb, device, inputs=x, retain_states=use_link, components=v2)
     loss = None
     stats = {}
-    if args.objective in WHITE:
+    if args.objective == "link-v4":
+        from link_v4 import geometry
+        loss, stats = geometry(states, mb, link, model.offset, args.geo_weight)
+    elif args.objective in LOCAL_WHITE:
         from link_v3 import local_loss
         loss = local_loss(states, mb, link, model.offset)
         stats.update(link_loss=loss.detach(), white_conditional_mse=loss.detach())
@@ -185,9 +193,13 @@ def stage_loss(model, mb, x, link, args, device):
             stats["top16_kl"] = opd.detach()
             loss = loss + args.top16_weight * opd
         else:
-            opd, logp = model.lm_head(h, labels, old, teacher)
+            if args.objective == "link-v4":
+                from opd_loss import head_loss_forward
+                opd, logp = head_loss_forward(model.lm_head, h, labels, old, teacher)
+            else:
+                opd, logp = model.lm_head(h, labels, old, teacher)
             stats["opd_surrogate"] = opd.detach()
-            if args.objective == "link-v3-poweropd":
+            if args.objective in ("link-v3-poweropd", "link-v4"):
                 stats["power_weighted"] = args.power_weight * opd.detach()
             loss = opd if loss is None else loss + args.power_weight * opd
         stats.update(
@@ -205,7 +217,9 @@ def train_pipeline(model, seqs, link, args, device, progress):
     keys = ["loss"]
     if args.objective in WHITE:
         keys += ["link_loss", "white_conditional_mse"]
-        if args.objective == "link-v3-poweropd":
+        if args.objective == "link-v4":
+            keys += ["geo_corr", "geo_var", "geo_cov", "anchor_trace_ratio"]
+        if args.objective in ("link-v3-poweropd", "link-v4"):
             keys.append("power_weighted")
     elif args.objective != "poweropd":
         keys += ["link_loss"] + [
@@ -244,7 +258,7 @@ def train_pipeline(model, seqs, link, args, device, progress):
             device=device,
         )
 
-    execute = local_schedule if args.objective in WHITE else schedule
+    execute = local_schedule if args.objective in LOCAL_WHITE else schedule
     execute(batches, forward, allocate, progress)
     dist.all_reduce(sums)
     if not sums.isfinite().all():
@@ -291,7 +305,7 @@ def run_batch(model, seqs, link, args, device, progress, control):
     stats = train_pipeline(model, seqs, link, args, device, progress)
     for s in seqs:
         s.pop("z", None)
-    if args.objective in ("poweropd", "link-poweropd", "link-v3-poweropd"):
+    if args.objective in ("poweropd", "link-poweropd", "link-v3-poweropd", "link-v4"):
         stats.update(reward_stats(seqs, "power", args.power_alpha))
     stats["teacher_seconds"] = elapsed
     return stats

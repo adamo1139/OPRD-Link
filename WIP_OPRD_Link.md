@@ -488,13 +488,8 @@ zakończony. `wc1000-sft-pp8-train-20261226-152831/step_00313`, walidacja CE
 | WC1000 + SFT20k | 2,47 | 2,66 | 2,28 | 3,67 | 3,62 | 2,00 | 1,62 | 1,15 | 1,28 | 2,90 | 3,57 |
 
 Do powtórki D20–21 użyć `probe_collapse.py --sft /ścieżka/step_00313 --out NOWY_KATALOG`.
-Kontrola D23 z tym samym cache D22 i kolejnością rozmów, bez ponownego prepare:
-
-```bash
-SFT_MODEL=/media/nvme_2tb/maked/poziomka_oprd_bridge/models/poziomka_instruct_eksperyment_bieg15_5214. bash run_sft_pp8.sh train
-```
-
-Porównanie po SFT bada łączny efekt wcześniejszego WC i lokalnego PowerOPD.
+D23 odkładamy. Run15 przeszedł już SFT na całym zbiorze. Wynik 2,47 dotyczy
+pełnej sekwencji WC1000 + SFT20k. Udział poszczególnych etapów pozostaje otwarty.
 
 ### D20–D21 po D22 · 26 grudnia 2026
 
@@ -551,3 +546,46 @@ W bloku 16 średnie prawdopodobieństwo białych znaków na pierwszej pozycji
 wynosi odpowiednio 0,000002556, 0,677792 i 0,000002426.
 WC MSE po SFT jest niższe niż w Run15 w 16/16 bloków. Blok 1 odpowiada
 za 47,5% łącznej różnicy, bloki 1–4 za 79,8% (równe wagi bloków).
+
+## LINK v0.4 · pilotaż z Run15
+
+D20 pokazało spadek WC MSE mimo utraty zmienności reprezentacji i wzrostu
+NLL na stałych prefiksach. Hipoteza v0.4 zakłada, że utrzymanie rozrzutu
+relacji z kotwicami i nadzoru językowego we wszystkich blokach ograniczy
+to zjawisko. Wagi i progi są eksperymentalne.
+
+Zostają zamrożone routery, adapter White Conditional v0.3 i plan D9.
+Wszystkie 16 bloków, embedding, końcowa norma i LM head dostają gradient
+językowy. Jeden krok AdamW obejmuje dwa przebiegi wstecz PP6.
+
+1. Na 64 odpowiedziach ucznia liczymy PowerOPD (α=10, waga 1) i geometrię
+   (waga 0,02). Dla każdej warstwy centrujemy projekcje na 128 kotwic
+   po tokenach odpowiedzi w mikrobatchu, bez paddingu. Przy jednym tokenie
+   pomijamy centrowanie. Strata to 1 − cosinus macierzy po spłaszczeniu
+   + 0,1 × kwadrat odległości wektorów odchyleń standardowych podzielony
+   przez ślad kowariancji nauczyciela + 0,1 × kwadrat normy Frobeniusa
+   różnicy kowariancji znormalizowanych własnym śladem. Średnia po blokach,
+   mikrobatche ważone liczbą tokenów. WC MSE pozostaje metryką.
+2. Na 8 rozmowach z cache D22 liczymy CE na pozycjach asystenta z wagą
+   0,2 i własnym mianownikiem. Przez 200 kroków wykorzystamy 1600 rozmów.
+   Oba gradienty sumujemy w FP32 przed wspólnym clippingiem do 1.
+   Statystyki obciążenia ekspertów obejmują oba przebiegi.
+
+LR 5e-6, warmup 5 kroków, GBS rolloutów 64, limit odpowiedzi 256.
+W kroku 0 i co 25 kroków sprawdzamy 64 prompty oraz NLL na pierwszych
+32 rozmowach walidacyjnych D22 ze stałymi prefiksami. Przerywamy przed
+zapisem wag przy NLL powyżej 135% początkowej wartości, ponad 10% pustych
+odpowiedzi po usunięciu tokenów specjalnych i białych znaków lub odsetku
+uciętych powyżej max(65%, początkowy + 20 pp). Powód trafia do
+`early_stop.json`. Poprzedni udany zapis pozostaje w `rolling/latest`.
+Przy pełnym przebiegu zapisujemy też `step_00200`. Zapisy zawierają wagi
+bez stanu optymalizatora. Na końcu sprawdzamy generację, Łodygę i D20–21.
+
+Na riggu, z wolnymi ośmioma GPU i istniejącym cache D22 oraz adapterem:
+
+```bash
+bash run_v04.sh smoke && bash run_v04.sh train
+```
+
+Smoke wykonuje trzy kroki bez zapisu, ocenia 16 promptów i 32 stałe rozmowy.
+Właściwy trening startuje ponownie z Run15.

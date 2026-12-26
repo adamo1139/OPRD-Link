@@ -19,7 +19,7 @@ def worker(rank, store, path):
         "gloo", rank=rank, world_size=6, init_method="file://" + store, timeout=timedelta(seconds=45)
     )
     try:
-        for mode in ("link-v3-poweropd", "link-v3", "link-v2", "link-top16", "link-poweropd", "link", "poweropd"):
+        for mode in ("link-v4", "link-v3-poweropd", "link-v3", "link-v2", "link-top16", "link-poweropd", "link", "poweropd"):
             compare(rank, mode, path)
     except Exception:
         import traceback
@@ -66,6 +66,7 @@ def compare(rank, mode, path):
         opd_logit_chunk=3,
         power_alpha=10.0,
         power_weight=0.7,
+        geo_weight=0.02,
         top16_weight=0.4,
         micro_tokens=64,
         micro_sequences=2,
@@ -135,7 +136,14 @@ def compare(rank, mode, path):
         stats = run()
     for mb in pipeline.microbatches(seqs, args.micro_tokens, args.micro_sequences):
         loss = 0.0
-        if mode in pipeline.WHITE:
+        if mode == "link-v4":
+            from link_v4 import geometry
+            states, _, last, _ = pipeline.capture(ref, mb, "cpu")
+            loss = geometry(states, mb, full, 0, args.geo_weight)[0]
+            h, y, old, teacher = response_inputs(last, mb)
+            lp = ref.lm_head(h).float().log_softmax(-1).gather(1, y[:, None]).flatten()
+            loss += args.power_weight * surrogate(lp, old, teacher, "power", args.power_alpha)
+        elif mode in pipeline.WHITE:
             import link_v3
             from probe_objectives import forward
             for r in mb:
@@ -170,6 +178,14 @@ def compare(rank, mode, path):
     if mode == "link-v3-poweropd":
         assert abs(stats["loss"] - stats["white_conditional_mse"] - stats["power_weighted"]) < 1e-5
         assert abs(stats["power_weighted"] - args.power_weight * stats["opd_surrogate"]) < 1e-5
+    if mode == "link-v4":
+        from sft_pp8 import batch
+        rows = [dict(ids=r["ids"], targets=[2, 3]) for r in seqs[:3]]
+        batch(stage, rows, "cpu", args, True, weight=0.2)
+        for row in rows:
+            ids = torch.tensor(row["ids"])
+            logits = ref(ids[None], use_cache=False).logits[0, 1:3]
+            (0.2 * torch.nn.functional.cross_entropy(logits, ids[2:4]) / len(rows)).backward()
     params = dict(ref.named_parameters())
     grads = {id(p): m.grad for p, m in pairs}
     for key, v in pipeline.local_state(stage).items():
