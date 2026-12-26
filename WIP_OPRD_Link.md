@@ -354,3 +354,39 @@ bash run_rig.sh train --steps 100 --global-batch-size 64 --micro-sequences 4 \
   --eval-every 50 --eval-n 200 --rolling-save-every 25 --save-every 100 \
   --wandb-project poziomka-oprd-link
 ```
+
+### Wariant 1050 kroków z lokalnym PowerOPD
+
+Wariant `link-v3-poweropd` wykorzystuje ten sam adapter White Conditional
+i dodaje do średniej straty geometrycznej średnią stratę PowerOPD na
+wylosowanych tokenach odpowiedzi. Każdy token ma nagrodę
+`p_teacher(token)^10 − p_rollout(token)^10` z odłączonym gradientem.
+Współczynnik 0,001 jest wartością startową. AdamW może zmienić względną
+skalę aktualizacji, szczególnie w głowicy i normie końcowej.
+
+Bloki 1–15 i embeddingi dostają tylko lokalny sygnał geometryczny.
+Blok 16 otrzymuje oba sygnały, końcowa norma i lm_head tylko PowerOPD.
+Routery pozostają zamrożone. PP6 przesyła między etapami tylko aktywacje.
+W logach `loss = white_conditional_mse + power_weighted`, gdzie
+`power_weighted = 0.001 × opd_surrogate`. Czysty `link-v3` zostaje
+dostępny jako kontrola.
+
+Smoke bez zapisu wag, następnie osobny start z Run15. Budżet 1050 kroków
+oszacowano dla czystego v0.3. Czas wariantu z PowerOPD wymaga pomiaru.
+
+```bash
+ROOT=/media/nvme_2tb/maked/poziomka_link
+export LINK_ADAPTER="$ROOT/adapter/white-v03.pt"
+export LINK_PARALLEL=pp6 LINK_OBJECTIVE=link-v3-poweropd
+
+LINK_OUT="$ROOT/runs/smoke-white-power-$(date +%Y%m%d-%H%M%S)" \
+bash run_rig.sh train --steps 3 --global-batch-size 64 --micro-sequences 4 \
+  --lr 1e-5 --warmup-steps 5 --power-alpha 10 --power-weight 0.001 \
+  --eval-n 8 --no-checkpoints
+
+LINK_OUT="$ROOT/runs/white-power-1050steps-$(date +%Y%m%d-%H%M%S)" \
+bash run_rig.sh train --steps 1050 --global-batch-size 64 --micro-sequences 4 \
+  --lr 1e-5 --warmup-steps 5 --lr-schedule constant --weight-decay 0 --grad-clip 1 \
+  --power-alpha 10 --power-weight 0.001 --eval-every 50 --eval-n 200 \
+  --rolling-save-every 25 --save-every 1050 --wandb-project poziomka-oprd-link
+```

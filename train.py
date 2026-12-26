@@ -232,7 +232,7 @@ def main():
     p.add_argument("--student", required=True)
     p.add_argument("--link")
     p.add_argument("--parallel", choices=["fsdp2", "pp6"], default="fsdp2")
-    p.add_argument("--objective", choices=["link", "poweropd", "link-poweropd", "link-top16", "link-v2", "link-v3"], default="link")
+    p.add_argument("--objective", choices=["link", "poweropd", "link-poweropd", "link-top16", "link-v2", *pipeline.WHITE], default="link")
     for term, default in [("hidden", 8.), ("attention", 6.), ("ffn", 25.), ("embedding", 50.), ("head", 50.)]:
         p.add_argument(f"--{term}-weight", type=float, default=default)
     p.add_argument("--relation-anchors", type=int, default=1024)
@@ -240,7 +240,7 @@ def main():
     p.add_argument("--warmup-steps", type=int)
     p.add_argument("--top16-weight", type=float, default=1.0)
     p.add_argument("--power-alpha", type=float, default=10.0)
-    p.add_argument("--power-weight", type=float, default=1.0)
+    p.add_argument("--power-weight", type=float, help="Defaults to 0.001 for link-v3-poweropd, 1 otherwise")
     p.add_argument("--opd-logit-chunk", type=int, default=128)
     p.add_argument("--edge-chunk", type=int, default=4)
     p.add_argument("--norm-weight", type=float, default=0.1)
@@ -315,6 +315,8 @@ def main():
     p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
     pp = args.parallel == "pp6"
+    if args.power_weight is None:
+        args.power_weight = 0.001 if args.objective == "link-v3-poweropd" else 1.0
     if args.warmup_steps is not None and args.warmup_steps < 0:
         p.error("Invalid warmup steps")
     if args.objective == "link-v2":
@@ -395,7 +397,7 @@ def main():
         p.error("Global batch must cover each training rank")
     if pp and world != 6:
         p.error("PP6 requires six training processes")
-    if args.objective == "link-v3":
+    if args.objective in pipeline.WHITE:
         import link_v3
         start = dist.get_rank()
         link = link_v3.load(args.link, "student", device, stage=pipeline.CUTS[start:start+2])
@@ -409,7 +411,7 @@ def main():
     def verify():
         if args.objective == "poweropd":
             return link["digest"]
-        data = torch.load(args.link, map_location="cpu", weights_only=True, mmap=args.objective == "link-v3")
+        data = torch.load(args.link, map_location="cpu", weights_only=True, mmap=args.objective in pipeline.WHITE)
         if data["identity"]["student"] != identity(args.student):
             raise ValueError("Adapter belongs to a different student")
         return link["digest"]
@@ -446,7 +448,10 @@ def main():
         dist.all_reduce(total)
         n_train = int(total)
     log0(f"world {world}, trainable parameters {n_train / 1e9:.2f}B")
-    if args.objective == "link-v3":
+    if args.objective == "link-v3-poweropd":
+        log0(f"pp6 White Conditional + PowerOPD (block 16, final norm, LM head), frozen routers, "
+             f"alpha={args.power_alpha}, power_weight={args.power_weight}, anchors={link['count']}, digest={args.link_digest}")
+    elif args.objective == "link-v3":
         log0(f"pp6 White Conditional, local backward, frozen head/norm/routers, anchors={link['count']}, digest={args.link_digest}")
     elif args.objective in ("link-top16", "link-v2"):
         log0(f"pp6 objective={args.objective}, student support, reverse KL weight={args.top16_weight}, trainable LM head + final norm, frozen routers, digest={args.link_digest}")

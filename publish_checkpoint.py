@@ -60,6 +60,7 @@ def summary(run):
         "head_mse",
         "top16_kl",
         "opd_surrogate",
+        "power_weighted",
         "student_nll",
         "teacher_nll",
         "train_rollout_logp_abs_diff",
@@ -84,9 +85,12 @@ def summary(run):
     warmup = args.get("warmup_steps")
     if warmup is None:
         warmup = int(steps * args["warmup"])
-    if mode == "link-v3":
+    if mode in ("link-v3", "link-v3-poweropd"):
         method = "OPRD-Link v0.3 White Conditional"
         details.append(f"Frozen Link SHA-256 `{args['link_digest']}`. Full-width whitened conditional token similarities, local backward per block.")
+        if mode == "link-v3-poweropd":
+            method += " + local PowerOPD"
+            details.append("PowerOPD gradients reached only the last decoder block, final norm and output head.")
     elif mode == "link-v2":
         method = "OPRD-Link v0.2 + Top16"
         details.append(
@@ -104,7 +108,7 @@ def summary(run):
         details.append(f"Joint reverse KL on the student's renormalized top 16 with coefficient {args['top16_weight']:g}. Trainable final normalization and output head.")
     elif mode not in ("link", "link-v3"):
         details.append(
-            f"Sampled-token PowerOPD with alpha {args['power_alpha']:g} and coefficient {args['power_weight'] if mode == 'link-poweropd' else 1:g}. The final normalization and output head were trainable."
+            f"Sampled-token PowerOPD with alpha {args['power_alpha']:g} and coefficient {args['power_weight'] if mode in ('link-poweropd', 'link-v3-poweropd') else 1:g}. The final normalization and output head were trainable."
         )
     else:
         details.append("Frozen final normalization and output head.")

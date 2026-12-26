@@ -10,6 +10,7 @@ from opd_loss import patch_opd_head, response_inputs, reward_stats, top16_loss
 from teacher_server import request
 from weight_sync import checkpoint_tensor, full_bf16
 
+WHITE = ("link-v3", "link-v3-poweropd")
 CUTS = (0, 3, 6, 9, 12, 14, 16)
 
 
@@ -33,7 +34,7 @@ def partition(model, rank, args, cuts=CUTS):
         model.lm_head.opd_chunk_tokens = args.opd_logit_chunk
     elif args.objective not in ("link", "link-v3"):
         patch_opd_head(model.lm_head, args.opd_logit_chunk, "power", args.power_alpha)
-    if args.objective == "link-v3":
+    if args.objective in WHITE:
         # Keep hooks installed for non-reentrant checkpoint recomputation.
         for layer in decoder.layers[1:]:
             layer.register_forward_pre_hook(detach_block, with_kwargs=True)
@@ -165,18 +166,18 @@ def stage_loss(model, mb, x, link, args, device):
     states, aux, last, _ = capture(model, mb, device, inputs=x, retain_states=use_link, components=v2)
     loss = None
     stats = {}
-    if args.objective == "link-v3":
+    if args.objective in WHITE:
         from link_v3 import local_loss
         loss = local_loss(states, mb, link, model.offset)
-        return last, loss, {"link_loss": loss.detach(), "white_conditional_mse": loss.detach()}
-    if use_link:
+        stats.update(link_loss=loss.detach(), white_conditional_mse=loss.detach())
+    elif use_link:
         if v2:
             from link_v2 import components
             loss, stats = components(model, states, aux, mb, link, args, device)
         else:
             loss, stats = geometry_loss(states, mb, link, args, device, model.offset)
         stats["link_loss"] = loss.detach()
-    if model.is_last and args.objective != "link":
+    if model.is_last and args.objective not in ("link", "link-v3"):
         h, labels, old, teacher = response_inputs(last, mb)
         if args.objective in ("link-top16", "link-v2"):
             opd, logp = top16_loss(model.lm_head, h, labels, mb)
@@ -185,6 +186,8 @@ def stage_loss(model, mb, x, link, args, device):
         else:
             opd, logp = model.lm_head(h, labels, old, teacher)
             stats["opd_surrogate"] = opd.detach()
+            if args.objective == "link-v3-poweropd":
+                stats["power_weighted"] = args.power_weight * opd.detach()
             loss = opd if loss is None else loss + args.power_weight * opd
         stats.update(
             student_nll=-logp.sum(),
@@ -199,8 +202,10 @@ def train_pipeline(model, seqs, link, args, device, progress):
     batches = microbatches(seqs, args.micro_tokens, args.micro_sequences)
     tokens = sum(len(s["ids"]) - s["start"] for s in seqs)
     keys = ["loss"]
-    if args.objective == "link-v3":
+    if args.objective in WHITE:
         keys += ["link_loss", "white_conditional_mse"]
+        if args.objective == "link-v3-poweropd":
+            keys.append("power_weighted")
     elif args.objective != "poweropd":
         keys += ["link_loss"] + [
             q + "_" + k
@@ -238,7 +243,7 @@ def train_pipeline(model, seqs, link, args, device, progress):
             device=device,
         )
 
-    execute = local_schedule if args.objective == "link-v3" else schedule
+    execute = local_schedule if args.objective in WHITE else schedule
     execute(batches, forward, allocate, progress)
     dist.all_reduce(sums)
     if not sums.isfinite().all():
@@ -266,13 +271,13 @@ def run_batch(model, seqs, link, args, device, progress, control):
         s["t_logp"] = lp
     if use_link:
         # Broadcast each target once. Keep the full batch in host memory only.
-        if args.objective == "link-v3":
+        if args.objective in WHITE:
             channels, layers, dim = 1, link["depth"], link["count"]
         else:
             channels = len(link.get("signals", ("hidden", "delta")))
             layers = link["hidden"]["plan"].size(1)
             dim = link["hidden"]["rotation"].size(-1)
-        dtype = torch.float32 if args.objective == "link-v3" else torch.bfloat16
+        dtype = torch.float32 if args.objective in WHITE else torch.bfloat16
         for s in seqs:
             shape = (channels, layers, len(s["t_logp"]), dim)
             z = s["z"].to(device) if rank == 0 else torch.empty(shape, device=device, dtype=dtype)
@@ -285,7 +290,7 @@ def run_batch(model, seqs, link, args, device, progress, control):
     stats = train_pipeline(model, seqs, link, args, device, progress)
     for s in seqs:
         s.pop("z", None)
-    if args.objective in ("poweropd", "link-poweropd"):
+    if args.objective in ("poweropd", "link-poweropd", "link-v3-poweropd"):
         stats.update(reward_stats(seqs, "power", args.power_alpha))
     stats["teacher_seconds"] = elapsed
     return stats

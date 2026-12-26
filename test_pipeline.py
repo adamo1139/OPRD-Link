@@ -19,7 +19,7 @@ def worker(rank, store, path):
         "gloo", rank=rank, world_size=6, init_method="file://" + store, timeout=timedelta(seconds=45)
     )
     try:
-        for mode in ("link-v3", "link-v2", "link-top16", "link-poweropd", "link", "poweropd"):
+        for mode in ("link-v3-poweropd", "link-v3", "link-v2", "link-top16", "link-poweropd", "link", "poweropd"):
             compare(rank, mode, path)
     except Exception:
         import traceback
@@ -111,7 +111,7 @@ def compare(rank, mode, path):
         for seq in seqs:
             seq["z"] = torch.randn(3, 2, 2, 4)
         ref.offset = 0
-    if mode == "link-v3":
+    if mode in pipeline.WHITE:
         link = dict(mean=torch.randn(16, 1, 16), offset=torch.randn(16, 2, 16),
                     mu=torch.randn(16, 1, 16), white=torch.randn(16, 16, 16),
                     anchors=torch.randn(16, 16, 4), keys={3: 0}, depth=16, count=4, sites=list(range(16)))
@@ -135,12 +135,16 @@ def compare(rank, mode, path):
         stats = run()
     for mb in pipeline.microbatches(seqs, args.micro_tokens, args.micro_sequences):
         loss = 0.0
-        if mode == "link-v3":
+        if mode in pipeline.WHITE:
             import link_v3
             from probe_objectives import forward
             for r in mb:
-                x, _ = forward(ref, r, 1)
+                x, last = forward(ref, r, 1)
                 loss += link_v3.local_loss(dict(enumerate(x[2::2])), [r], full, 0)
+                if mode == "link-v3-poweropd":
+                    h, y, old, teacher = response_inputs(last, [r])
+                    lp = ref.lm_head(h).float().log_softmax(-1).gather(1, y[:, None]).flatten()
+                    loss += args.power_weight * surrogate(lp, old, teacher, "power", args.power_alpha)
         elif mode == "link-v2":
             states, aux, _, _ = pipeline.capture(ref, mb, "cpu", components=True)
             loss = components(ref, states, aux, mb, link, args, "cpu")[0]
@@ -154,7 +158,7 @@ def compare(rank, mode, path):
             q = torch.distributions.Categorical(logits=ref.lm_head(h).gather(1, ids))
             p = torch.distributions.Categorical(logits=teacher)
             loss += 0.4 * torch.distributions.kl_divergence(q,p).sum()
-        elif mode not in ("link", "link-v3"):
+        elif mode not in ("link", *pipeline.WHITE):
             last = pipeline.capture(ref, mb, "cpu")[2]
             h, y, s, t = response_inputs(last, mb)
             lp = ref.lm_head(h).float().log_softmax(-1).gather(1, y[:, None]).squeeze(1)
@@ -163,6 +167,9 @@ def compare(rank, mode, path):
         loss.backward()
         total += loss.item()
     torch.testing.assert_close(stats["loss"], total, atol=2e-6, rtol=1e-5)
+    if mode == "link-v3-poweropd":
+        assert abs(stats["loss"] - stats["white_conditional_mse"] - stats["power_weighted"]) < 1e-5
+        assert abs(stats["power_weighted"] - args.power_weight * stats["opd_surrogate"]) < 1e-5
     params = dict(ref.named_parameters())
     grads = {id(p): m.grad for p, m in pairs}
     for key, v in pipeline.local_state(stage).items():
@@ -176,7 +183,7 @@ def compare(rank, mode, path):
         torch.testing.assert_close(
             grads[id(stage.get_parameter(name))], params[key].grad, atol=2e-5, rtol=2e-4, msg=key
         )
-    if mode in ("link-top16", "link-v2") and rank == 5:
+    if mode in ("link-top16", "link-v2", "link-v3-poweropd") and rank == 5:
         for param in (stage.lm_head.weight, stage.model.norm.weight):
             assert grads[id(param)].norm() > 0
     norm = pipeline.clip([m for _, m in pairs], 1.0)
