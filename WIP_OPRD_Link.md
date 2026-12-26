@@ -658,3 +658,11 @@ gwałtowny wzrost ucięć wystąpił między pomiarami 100 i 200.
 Trening obejmował 6400 odpowiedzi i 800 rozmów SFT. Osobnej naprawy po
 treningu nie było. Porównanie z WC1000 + SFT20k zmienia jednocześnie
 geometrię, sposób propagacji gradientów, długość treningu i dawkę SFT.
+
+### v0.4.1 · balance200
+
+`bash run_v04.sh balance200` startuje z Run15 na 200 kroków z tym samym
+balansowaniem co balance75. Ewaluacja co 25 kroków, trwałe zapisy po 100
+i 200 krokach, rolling na pozostałych wielokrotnościach 25 przy dostępnym
+miejscu. Krok 100 umożliwia porównanie ze statycznym v0.4-100. Krok 200
+obejmuje przedział, w którym zaobserwowaliśmy wzrost ucięć w v0.3.
