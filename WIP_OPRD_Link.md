@@ -521,4 +521,33 @@ Warstwa 16 ucznia, warstwa 40 nauczyciela, cal_val. CKA względem nauczyciela.
 | anchors |55.68 → 9.14 → 63.37|0.170 → 0.105 → 0.209|0.08931 → 0.00587 → 0.08120|
 
 CKA kotwic po SFT przewyższa Run15 w blokach 1 i 12–16, jest niższe w blokach 2–11.
-Wyników routingu po SFT jeszcze nie odczytano.
+
+### Routing po D22 na cal_val
+
+Średnia po 64 odpowiedziach z różnicy H_usage − H_gate w natach.
+Miara opisuje zmienność rozkładu wag ekspertów między pozycjami w jednej
+odpowiedzi. Nie sprawdza zgodności identyfikatorów ekspertów między modelami.
+
+| Blok | Run15 | WC1000 | SFT20k |
+|---:|---:|---:|---:|
+|2|1.33781|1.19037|1.31793|
+|3|0.46970|0.54392|0.46810|
+|4|0.81400|0.53672|0.81151|
+|5|0.78789|0.42650|0.79591|
+|6|0.84103|0.36340|0.84627|
+|7|1.07830|0.67463|1.10414|
+|8|0.71761|0.35129|0.74235|
+|9|0.61904|0.11710|0.63669|
+|10|0.80075|0.45384|0.81162|
+|11|0.92365|0.24021|0.94428|
+|12|0.58672|0.11309|0.60879|
+|13|0.60633|0.21924|0.62318|
+|14|0.52559|0.01554|0.54366|
+|15|0.51555|0.01755|0.53052|
+|16|0.69487|0.01739|0.69949|
+
+Średnia po 15 blokach MoE wynosi 0,75459 dla Run15 i 0,76563 po SFT.
+W bloku 16 średnie prawdopodobieństwo białych znaków na pierwszej pozycji
+wynosi odpowiednio 0,000002556, 0,677792 i 0,000002426.
+WC MSE po SFT jest niższe niż w Run15 w 16/16 bloków. Blok 1 odpowiada
+za 47,5% łącznej różnicy, bloki 1–4 za 79,8% (równe wagi bloków).
