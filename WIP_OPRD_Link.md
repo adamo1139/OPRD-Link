@@ -444,3 +444,32 @@ pierwszych tokenów, liczebność w nawiasach. Dryf L2 względem Run15 w drift.j
 Plan naprawy obejmuje wyłącznie SFT całej sieci przy zamrożonych routerach.
 Run15 przeszedł już duże SFT na tym zbiorze. Porównanie z jego oryginalnym
 wynikiem mierzy odzyskanie jakości, nie izoluje efektu dodatkowych kroków SFT.
+
+## D22 · SFT PP8 z White Conditional PowerOPD 1000
+
+Na riggu zwolnić GPU 0–7, w tym serwer SGLang. W katalogu repozytorium:
+
+```bash
+bash run_sft_pp8.sh prepare
+bash run_sft_pp8.sh smoke
+bash run_sft_pp8.sh train
+```
+
+Skrypt prepare używa pełnego sft.jsonl z cpral/polskie-sprawy-v8-jakosc50.
+Można ustawić SFT_SOURCE na ścieżkę do lokalnego JSONL. W razie braku domyślnego
+pliku pobiera 2,22 GB z HF. Wybiera pełne rozmowy do 2048 tokenów z oceną co
+najmniej 50, meta.thinking=off, bez reasoning_content, z wyłączeniem ID z pliku
+promptów 2k. Losowanie bez powtórzeń, seed 221. Osobne 128 rozmów walidacyjnych.
+Lokalna próba na szablonie Run15 v13 dała 14 295 622 tokeny treningowe, w tym
+11 859 086 celów. Maska generation obejmuje wszystkie tury asystenta od pustego
+bloku think po im_end. Gotowy cache zajmuje około 142 MiB. Przy ponownym
+uruchomieniu z tym samym cache pomijamy prepare.
+
+Smoke obejmuje dwa kroki na 32 najdłuższych rozmowach, bez eksportu i W&B.
+Trening startuje ponownie z WC1000, dwa bloki na GPU, gradient przez wszystkie
+etapy, zamrożone routery. CE uśredniona po tokenach asystenta. Jedno przejście
+przez 20 000 rozmów, 312 batchy po 64 i ostatni 32. AdamW, stały LR 1e-5 po
+5 krokach rozgrzewki, weight decay 0, globalny clipping 1. Walidacja przed
+treningiem, po 1, 5, 10, co 25 i na końcu. metrics.jsonl i W&B. Eksport HF
+samych wag z konfiguracją i tokenizerem co 50 kroków (rolling/latest) i
+step_00313 na koniec. Dwie kopie po około 7,7 GiB. Bez stanu optymalizatora.

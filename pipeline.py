@@ -11,6 +11,7 @@ from teacher_server import request
 from weight_sync import checkpoint_tensor, full_bf16
 
 WHITE = ("link-v3", "link-v3-poweropd")
+PP8_CUTS = tuple(range(0, 17, 2))
 CUTS = (0, 3, 6, 9, 12, 14, 16)
 
 
@@ -32,7 +33,7 @@ def partition(model, rank, args, cuts=CUTS):
         decoder.norm = torch.nn.Identity()
     elif args.objective in ("link-top16", "link-v2"):
         model.lm_head.opd_chunk_tokens = args.opd_logit_chunk
-    elif args.objective not in ("link", "link-v3"):
+    elif args.objective not in ("link", "link-v3", "sft"):
         patch_opd_head(model.lm_head, args.opd_logit_chunk, "power", args.power_alpha)
     if args.objective in WHITE:
         # Keep hooks installed for non-reentrant checkpoint recomputation.

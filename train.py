@@ -146,8 +146,9 @@ def build_model(args, device):
     model = AutoModelForCausalLM.from_pretrained(
         args.student, dtype=torch.bfloat16, attn_implementation=args.attn, trust_remote_code=True
     )
-    if args.parallel == "pp6":
-        pipeline.partition(model, dist.get_rank(), args)
+    if args.parallel in ("pp6", "pp8"):
+        cuts = pipeline.PP8_CUTS if args.parallel == "pp8" else pipeline.CUTS
+        pipeline.partition(model, dist.get_rank(), args, cuts)
     model.to(device)
     patch_model(model, chunk_tokens=args.moe_chunk_tokens)
     if args.grad_ckpt:
@@ -167,7 +168,7 @@ def build_model(args, device):
         for attr in ("attention_dropout", "hidden_dropout", "dropout"):
             if isinstance(getattr(module, attr, None), float):
                 setattr(module, attr, 0.0)
-    if args.parallel == "pp6":
+    if args.parallel in ("pp6", "pp8"):
         for _, block in moe_blocks(model):
             block.gate.float()
         return model
