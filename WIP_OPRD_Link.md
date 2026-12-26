@@ -390,3 +390,57 @@ bash run_rig.sh train --steps 1050 --global-batch-size 64 --micro-sequences 4 \
   --power-alpha 10 --power-weight 0.001 --eval-every 50 --eval-n 200 \
   --rolling-save-every 25 --save-every 1050 --wandb-project poziomka-oprd-link
 ```
+
+## White Conditional PowerOPD 1000 · D20–D21
+
+Run15, GBS 64, 1000 kroków, 64 000 odpowiedzi, α=10, współczynnik 0,001.
+[W&B](https://forge.coreweave.com/wandb/adamo1139-no/poziomka-oprd-link/runs/v3jlkgbj).
+Ewaluacja na 199 promptach przy limicie 256 tokenów.
+
+| Krok | K1 | K3 | KL seq | Długość | Ucięte |
+|---:|---:|---:|---:|---:|---:|
+|0|0.6480|0.6222|94.51|145.85|29.15%|
+|100|0.6303|0.6481|97.11|154.07|31.66%|
+|200|0.9825|0.9793|225.37|229.38|85.93%|
+|300|0.9566|0.9293|244.15|255.23|99.50%|
+|400|2.2155|2.1495|565.49|255.25|99.50%|
+|500|0.7991|0.7422|204.56|256.00|100%|
+|600|0.6907|0.6553|175.23|253.70|98.99%|
+|700|0.4986|0.5002|125.24|251.17|97.49%|
+|800|0.3908|0.3471|99.65|255.01|98.99%|
+|900|0.3617|0.3299|92.01|254.37|98.99%|
+|1000|0.3654|0.3187|93.37|255.53|98.99%|
+
+Sonda greedy dała 8/12 odpowiedzi z samych nowych linii i 4/12 z interpunkcją,
+białymi znakami i U+FFFD. Łodygę pominięto. Publikacja na riggu przez
+`python publish_v03.py --publish` pozostawia lokalne wagi.
+
+### Diagnostyka bez treningu
+
+```bash
+PY=/media/nvme_2tb/maked/poziomka_oprd_bridge/.venv-train/bin/python
+DIAG20=/media/nvme_2tb/maked/poziomka_link/diagnostics-collapse-$(date +%Y%m%d-%H%M%S)
+"$PY" -u probe_collapse.py --out "$DIAG20"
+grep 'forward_kl=' "$DIAG20/results.md"
+```
+
+D20 używa walidacji D9 (odpowiedzi Run15 bez gwarancji poprawności)
+i po 16 przykładów testowych z probe_domains na domenę. WC na wszystkich
+tokenach odpowiedzi, średnie po odpowiedziach. CKA, widmo kowariancji,
+PR, ranga entropijna i wspólni sąsiedzi (do 10) na maksymalnie czterech
+pozycjach na odpowiedź oraz oddzielnie na końcach promptów. Attention i FFN
+oznaczają wyjścia modułów w blokach wskazanych przez plan D9.
+Widma i wyniki jednostkowe są w plikach JSON domen. Przy małych próbach
+CKA może być zawyżone, a ranga ograniczona liczbą obserwacji.
+
+D21 stosuje final norm i głowicę każdego modelu na końcu promptu.
+P(space) obejmuje tokeny dekodowane wyłącznie do białych znaków, P(end)
+dotyczy im_end. Logit lens pośrednich bloków jest przybliżeniem.
+H_gate i H_usage to średnia entropia wag ekspertów na token i entropia
+ich średnich w odpowiedzi. Brak wartości oznacza brak odczytu routingu.
+NLL i KL nauczyciel→model na stałych prefiksach. NLL after k pomija k
+pierwszych tokenów, liczebność w nawiasach. Dryf L2 względem Run15 w drift.json.
+
+Plan naprawy obejmuje wyłącznie SFT całej sieci przy zamrożonych routerach.
+Run15 przeszedł już duże SFT na tym zbiorze. Porównanie z jego oryginalnym
+wynikiem mierzy odzyskanie jakości, nie izoluje efektu dodatkowych kroków SFT.
