@@ -249,6 +249,9 @@ def main():
     p.add_argument("--replay-dir")
     p.add_argument("--replay-batch", type=int, default=8)
     p.add_argument("--replay-weight", type=float, default=0.2)
+    p.add_argument("--geo-cov-weight", type=float, default=0.1)
+    p.add_argument("--fixed-nll-factor", type=float, default=1.35)
+    p.add_argument("--save-on-early-stop", action="store_true")
     p.add_argument("--geo-weight", type=float, default=0.02)
     p.add_argument("--power-alpha", type=float, default=10.0)
     p.add_argument("--power-weight", type=float, help="Defaults to 0.001 for link-v3-poweropd, 1 otherwise")
@@ -336,6 +339,8 @@ def main():
     if v4:
         from link_v4 import replay_data, stop_reason, checkpoint_budget, warm_start
         from sft_pp8 import batch as replay_batch
+        if not (0 <= args.geo_cov_weight < np.inf and 1 < args.fixed_nll_factor < np.inf):
+            p.error("Expected nonnegative covariance weight and finite NLL factor above 1")
         if not (args.replay_dir and args.eval_n > 0 and args.replay_batch > 0
                 and 0 < args.replay_weight < np.inf and 0 < args.geo_weight < np.inf):
             p.error("LINK v4 requires --replay-dir, evaluation and positive batch and weights")
@@ -631,7 +636,8 @@ def main():
                 m.update(fixed_nll=fixed_nll, blank_fraction=blank / len(seqs))
                 if step == 0:
                     initial.update(m)
-                reason = stop_reason(initial, m)
+                m["fixed_nll_limit"] = initial["fixed_nll"] * args.fixed_nll_factor
+                reason = stop_reason(initial, m, args.fixed_nll_factor)
                 if reason:
                     (out / "early_stop.json").write_text(json.dumps(dict(reason=reason, metrics=m)))
             print("EVAL", json.dumps(m), flush=True)
@@ -640,7 +646,13 @@ def main():
 
         reason = rank0_call(report)
         if reason:
-            raise RuntimeError(f"Early stop at step {step} before checkpoint save: {reason}")
+            if args.save_on_early_stop and not args.no_checkpoints and step > start_step:
+                diagnostic = out / f"early_stop_{step:05d}"
+                rank0_call(lambda: checkpoint_budget(out, args.student, False))
+                export_hf(model, diagnostic, args.student, control)
+                rank0_call(lambda: (diagnostic / "checkpoint_complete").touch())
+                log0(f"Diagnostic checkpoint {diagnostic}")
+            raise RuntimeError(f"Early stop at step {step}: {reason}")
 
     evaluate(start_step)
     for step in range(start_step + 1, args.steps + 1):

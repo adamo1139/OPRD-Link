@@ -681,3 +681,17 @@ inicjalizuje nową EMA. Współczynnik 0,8 co krok daje okres półtrwania
 we wszystkich blokach i embeddingu. W głowicy i końcowej normie PowerOPD
 do SFT wynosi 1 do 2. Kolejność promptów i replay odtwarzamy od pozycji
 po kroku 125. Nowy katalog i W&B, osobny eksport końcowy step_00250.
+
+### balance250-cov5 · wznowienie z 125
+
+Poprzednie wznowienie 70/10/20 osiągnęło fixed NLL 0,92852 w kroku 150.
+Nowy wariant `bash run_v04.sh balance250-cov5` startuje z tego samego
+checkpointu 125. Kroki 126–250, warmup 5, EMA 0,8 co krok, ewaluacja co
+25 kroków. Cele udziałów norm LINK/PowerOPD/SFT wynoszą 50/10/40 w każdym
+bloku i embeddingu. W głowicy i końcowej normie PowerOPD/SFT wynosi 20/80.
+Geometria to geo_corr + 0,1 × geo_var + 5 × geo_cov.
+
+Próg fixed NLL to +200% od oryginalnego kroku 0, czyli 3 × 0,67079 ≈ 2,01237.
+Dopuszcza znaczną degradację. Pozostają progi pustych i uciętych odpowiedzi.
+Przy przekroczeniu progu po aktualizacji zapisujemy early_stop_NNNNN, jeśli
+wystarcza miejsca, bez zmiany rolling/latest. Zwykły eksport końcowy step_00250.

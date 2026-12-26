@@ -89,3 +89,23 @@ class LinkV4Test(unittest.TestCase):
             self.assertEqual(warm_start(args, identity(run), "abc"), (25, baseline))
             with self.assertRaises(ValueError):
                 warm_start(args, identity(run), "bad")
+
+    def test_cov5_and_nll_limit(self):
+        from unittest.mock import patch
+        from link_v4 import geometry
+
+        pred = torch.randn(2, 8, 4, requires_grad=True)
+        mb = [dict(z=torch.randn(1, 2, 8, 4))]
+        with patch("link_v4.project", return_value=pred):
+            old, stats = geometry({}, mb, dict(depth=2), 0, 1)
+            new, _ = geometry({}, mb, dict(depth=2), 0, 1, cov_weight=5)
+        torch.testing.assert_close(new - old, 4.9 * stats["geo_cov"])
+        new.backward()
+        self.assertTrue(pred.grad.isfinite().all())
+        base = dict(fixed_nll=0.67079, truncated=0.28125, blank_fraction=0)
+        for n in (0.92852, 0.97911, 2.01236):
+            self.assertIsNone(stop_reason(base, dict(base, fixed_nll=n), 3))
+        for key, v in dict(
+            fixed_nll=2.01238, truncated=0.75, blank_fraction=0.2
+        ).items():
+            self.assertEqual(stop_reason(base, dict(base, **{key: v}), 3), key)

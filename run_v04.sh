@@ -13,7 +13,7 @@ steps=200
 case "${1:-}" in
   smoke) settings=(--steps 3 --eval-n 16 --no-checkpoints) ;;
   balance-smoke) settings=(--steps 3 --eval-n 16 --no-checkpoints --balance-gradients --balance-interval 2) ;;
-  train|warm|geo75|balance75|balance200|balance250)
+  train|warm|geo75|balance75|balance200|balance250|balance250-cov5)
     if [[ "$1" == geo75 ]]; then
       geo=0.20
       replay=0.01
@@ -32,14 +32,20 @@ case "${1:-}" in
       settings=(--steps "$steps" --eval-n 64 --rolling-save-every 25 --save-every "$save_every"
                 --wandb-project poziomka-oprd-link --balance-gradients)
     fi
-    if [[ "$1" == balance250 ]]; then
+    if [[ "$1" == balance250 || "$1" == balance250-cov5 ]]; then
       parent="$ROOT/runs/link-v04-balance200-20261226-193839"
       LINK_STUDENT="$parent/rolling/step_00125"
       test -f "$LINK_STUDENT/checkpoint_complete" && test -s "$LINK_STUDENT/model.safetensors" ||
         { echo "Missing complete step 125 in $LINK_STUDENT" >&2; exit 1; }
       settings=(--steps 250 --eval-n 64 --rolling-save-every 25 --save-every 250
                 --wandb-project poziomka-oprd-link --balance-gradients --warm-start
-                --balance-shares 0.70 0.10 0.20 --balance-ema 0.8 --balance-interval 1)
+                --balance-ema 0.8 --balance-interval 1)
+      if [[ "$1" == balance250-cov5 ]]; then
+        settings+=(--balance-shares 0.50 0.10 0.40 --geo-cov-weight 5
+                   --fixed-nll-factor 3 --save-on-early-stop)
+      else
+        settings+=(--balance-shares 0.70 0.10 0.20)
+      fi
     fi
     if [[ "$1" == warm ]]; then settings+=(--warm-start); fi
     "${LINK_PY:-$ASSETS/.venv-train/bin/python}" -c '
@@ -48,7 +54,7 @@ from link_v4 import checkpoint_budget
 if not checkpoint_budget(*sys.argv[1:], rolling=True):
     print("Low disk space. Reserving space for final weights only.")
 ' "$ROOT" "$LINK_STUDENT" ;;
-  *) echo "Usage: bash run_v04.sh smoke|train|geo75|balance-smoke|balance75|balance200|balance250|warm RUN_DIR" >&2; exit 2 ;;
+  *) echo "Usage: bash run_v04.sh smoke|train|geo75|balance-smoke|balance75|balance200|balance250|balance250-cov5|warm RUN_DIR" >&2; exit 2 ;;
 esac
 if [[ "$1" == balance* ]]; then
   geo=1

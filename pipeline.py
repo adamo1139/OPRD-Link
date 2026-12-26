@@ -174,7 +174,8 @@ def stage_loss(model, mb, x, link, args, device):
     stats = {}
     if args.objective == "link-v4":
         from link_v4 import geometry
-        loss, stats = geometry(states, mb, link, model.offset, args.geo_weight)
+        loss, stats = geometry(states, mb, link, model.offset, args.geo_weight,
+                               cov_weight=getattr(args, "geo_cov_weight", 0.1))
     elif args.objective in LOCAL_WHITE:
         from link_v3 import local_loss
         loss = local_loss(states, mb, link, model.offset)

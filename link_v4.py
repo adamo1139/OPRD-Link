@@ -37,7 +37,7 @@ def terms(pred, target):
     )
 
 
-def geometry(states, mb, link, offset, weight):
+def geometry(states, mb, link, offset, weight, cov_weight=0.1):
     pred = project(states, mb, link)
     target = torch.cat([r["z"][0, offset : offset + len(pred)] for r in mb], 1).to(
         pred.device
@@ -45,7 +45,7 @@ def geometry(states, mb, link, offset, weight):
     scale = pred.size(1) / link["depth"]
     values = {k: v.sum() * scale for k, v in terms(pred, target).items()}
     loss = weight * (
-        values["geo_corr"] + 0.1 * values["geo_var"] + 0.1 * values["geo_cov"]
+        values["geo_corr"] + 0.1 * values["geo_var"] + cov_weight * values["geo_cov"]
     )
     return loss, dict(values, link_loss=loss.detach())
 
@@ -67,8 +67,8 @@ def replay_data(args):
     return train, val[:32]
 
 
-def stop_reason(initial, current):
-    if current["fixed_nll"] > initial["fixed_nll"] * 1.35:
+def stop_reason(initial, current, nll_factor=1.35):
+    if current["fixed_nll"] > initial["fixed_nll"] * nll_factor:
         return "fixed_nll"
     if current["truncated"] > max(0.65, initial["truncated"] + 0.2):
         return "truncated"
