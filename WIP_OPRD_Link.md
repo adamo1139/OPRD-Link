@@ -923,3 +923,30 @@ repozytoriach RockTheBoat, sprawdza pliki na konkretnych rewizjach
 i po weryfikacji wszystkich usuwa lokalne wagi D24.
 
 `bash run_d25.sh` sprawdza miejsce i startuje wyłącznie trening D25.
+
+[Trening D25](https://forge.coreweave.com/wandb/adamo1139-no/poziomka-oprd-link/runs/5csasonu) zakończył się po 1000 krokach.
+Łodyga podaje średnią i zakres z trzech przebiegów. Var i stosunek śladów
+uśredniamy po ostatnich 50 krokach przed pomiarem, włącznie z krokiem pomiaru.
+
+| Krok | Łodyga | Zakres | T1 | T2 | Polski | Puste | fixed NLL | Var | Stosunek śladów |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 500 | 2,21 | 2,09–2,29 | 2,48 | 1,95 | 88% | 1 | 0,71262 | 0,01382 | 0,9965 |
+| 1000 | 2,24 | 2,09–2,40 | 2,48 | 2,01 | 90% | 0 | 0,70354 | 0,01184 | 0,9945 |
+
+Oba wyniki są bliskie Run15 (2,25), mimo zbliżenia stosunku śladów do 1.
+Var-50 z D24 osiągnął 2,36 przy innym LR, więc porównanie nie izoluje
+wpływu długości treningu. Publikacja obu eksportów przez
+`python archive_d25.py --publish` pozostawia lokalne wagi na dysku.
+
+### D26 · plan testu SimOPD od Run15
+
+`bash run_simopd.sh smoke` wykonuje trzy kroki. Osobny trening
+`bash run_simopd.sh train` startuje od Run15 na 50 kroków z LR 5e-6,
+rozgrzewką 5 kroków, batchem 64 i ewaluacją co 25 kroków na 64 promptach.
+Każdy tryb zapisuje własny końcowy eksport.
+
+[SimOPD](https://github.com/adamo1139/simopd/tree/daa9c22088758d4e480b32c2a3352a945ca56f5a)
+dopasowuje rozkłady podobieństw kosinusowych do sparowanych reprezentacji
+w banku FIFO (2048 odpowiedzi, temperatura 0,1) przez KL od nauczyciela
+do ucznia. Wyłączamy SFT i PowerOPD. Porównanie z Var-50 obejmie więc
+również zmianę udziału SFT. Punkty odniesienia to Run15 i D24 Var-50.
