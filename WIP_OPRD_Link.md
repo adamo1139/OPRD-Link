@@ -738,9 +738,11 @@ porównanie mierzy różnice między geometriami przy wspólnym SFT.
 
 Trzy pomiary Łodygi na checkpoint dały średnie Var 2,36 (T1 2,58, T2 2,15),
 Corr 2,27 (2,59 i 1,95), Cov 2,17 (2,28 i 2,05). Wynik Run15 wynosił 2,25.
-D25 wydłuża jednofazowy trening Var do 1000 kroków od Run15 z tymi samymi
-ustawieniami. Łącznie 64 000 odpowiedzi i 8000 rozmów replay. Eval co 25,
-rolling co 50 z pominięciem kroków stałego zapisu 250, 500, 750 i 1000.
+D25 startuje od Run15. Po pięciu krokach rozgrzewki LR wynosi 7e-6
+(Var-50 używał 5e-6). Przez 1000 kroków planujemy 64 000 odpowiedzi
+i 8000 rozmów replay. Eval co 25, rolling co 50 z pominięciem stałego
+checkpointu 500 i końcowego eksportu 1000. Trzy kopie z rezerwą 1 GiB
+wymagają około 24,1 GiB.
 
 Na riggu po zatrzymaniu serwerów ewaluacji uruchomić `bash run_d25.sh`.
 Skrypt publikuje trzy modele D24 na publicznych repozytoriach RockTheBoat,

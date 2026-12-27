@@ -9,11 +9,12 @@ export LINK_STUDENT="$assets/models/poziomka_instruct_eksperyment_bieg15_5214."
 export LINK_ADAPTER="$root/adapter/white-v03.pt"
 export LINK_GPU_WAIT_SECONDS=${LINK_GPU_WAIT_SECONDS:-90}
 export LINK_PARALLEL=pp6 LINK_OBJECTIVE=link-v4
+lr=5e-6
 steps=50
 rolling=0
 save=50
 case "${1:-all}" in
-  var1000) terms=(var); steps=1000; rolling=50; save=250 ;;
+  var1000) terms=(var); steps=1000; rolling=50; save=500; lr=7e-6 ;;
   all) terms=(corr var cov) ;;
   corr|var|cov) terms=("$1") ;;
   *) echo "Usage: bash run_geometry.sh [all|corr|var|cov|var1000]" >&2; exit 2 ;;
@@ -45,7 +46,7 @@ for term in "${terms[@]}"; do
   export LINK_OUT="$root/runs/link-v04-$term-sft$steps-$stamp"
   echo "$LINK_OUT"
   bash run_rig.sh train --global-batch-size 64 --micro-sequences 4 --micro-tokens 2048 \
-    --seed 0 --steps "$steps" --lr 5e-6 --warmup-steps 5 --lr-schedule constant --weight-decay 0 --grad-clip 1 \
+    --seed 0 --steps "$steps" --lr "$lr" --warmup-steps 5 --lr-schedule constant --weight-decay 0 --grad-clip 1 \
     --geometry-only "geo_$term" --power-weight 0 --geo-weight 1 --replay-weight 1 \
     --balance-gradients --balance-shares 0.5 0 0.5 --balance-ema 0.8 --balance-interval 1 \
     --replay-dir "$data" --replay-batch 8 --eval-every 25 --eval-n 64 --fixed-nll-factor 3 \

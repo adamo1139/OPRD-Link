@@ -95,9 +95,10 @@ echo ok > "$out/model.safetensors"
                     text=True,
                 )
                 self.assertIn(f"--steps {n} ", result)
+                self.assertIn("--lr 7e-6 " if n == 1000 else "--lr 5e-6 ", result)
                 self.assertIn("--geometry-only geo_var --power-weight 0", result)
                 self.assertIn(
-                    "--rolling-save-every 50 --save-every 250"
+                    "--rolling-save-every 50 --save-every 500"
                     if n == 1000
                     else "--rolling-save-every 0 --save-every 50",
                     result,
