@@ -55,6 +55,9 @@ class D25Test(unittest.TestCase):
     def test_launcher(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
+            (root / "run_d25.sh").write_bytes(
+                Path(__file__).with_name("run_d25.sh").read_bytes()
+            )
             (root / "run_geometry.sh").write_bytes(
                 Path(__file__).with_name("run_geometry.sh").read_bytes()
             )
@@ -84,7 +87,9 @@ echo ok > "$out/model.safetensors"
                 p.write_text("test")
             for mode, n in [("var1000", 1000), ("var", 50)]:
                 result = subprocess.check_output(
-                    ["bash", str(root / "run_geometry.sh"), mode],
+                    ["bash", str(root / "run_d25.sh")]
+                    if n == 1000
+                    else ["bash", str(root / "run_geometry.sh"), mode],
                     env=dict(
                         os.environ,
                         LINK_ROOT=td,
@@ -95,7 +100,7 @@ echo ok > "$out/model.safetensors"
                     text=True,
                 )
                 self.assertIn(f"--steps {n} ", result)
-                self.assertIn("--lr 7e-6 " if n == 1000 else "--lr 5e-6 ", result)
+                self.assertIn("--lr 1e-5 " if n == 1000 else "--lr 5e-6 ", result)
                 self.assertIn("--geometry-only geo_var --power-weight 0", result)
                 self.assertIn(
                     "--rolling-save-every 50 --save-every 500"

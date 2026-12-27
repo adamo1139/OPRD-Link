@@ -14,7 +14,7 @@ steps=50
 rolling=0
 save=50
 case "${1:-all}" in
-  var1000) terms=(var); steps=1000; rolling=50; save=500; lr=7e-6 ;;
+  var1000) terms=(var); steps=1000; rolling=50; save=500; lr=1e-5 ;;
   all) terms=(corr var cov) ;;
   corr|var|cov) terms=("$1") ;;
   *) echo "Usage: bash run_geometry.sh [all|corr|var|cov|var1000]" >&2; exit 2 ;;
