@@ -5,8 +5,8 @@ root=${SIMOPD_ROOT:-/media/nvme_2tb/maked/poziomka_simopd}
 repo="$root/repo"
 rev=daa9c22088758d4e480b32c2a3352a945ca56f5a
 case "${1:-}" in
-  smoke) steps=3; eval_n=8; every=3 ;;
-  train) steps=50; eval_n=64; every=25 ;;
+  smoke) steps=3; warmup=0.1; eval_n=8; every=3 ;;
+  train) steps=150; warmup=0.03333333333333333; eval_n=64; every=25 ;;
   *) echo "Usage: bash run_simopd.sh smoke|train" >&2; exit 2 ;;
 esac
 mkdir -p "$root/runs"
@@ -38,7 +38,7 @@ cd "$repo"
 bash run_rig.sh --steps "$steps" --seed 0 --global-batch-size 64 --samples 1 \
   --max-new-tokens 256 --max-seq-len 2048 --micro-sequences 4 --micro-tokens 4096 \
   --moe-chunk-tokens 256 --grad-ckpt --bank-capacity 2048 --similarity-temperature 0.1 \
-  --lr 5e-6 --warmup 0.1 --lr-schedule constant --weight-decay 0 --grad-clip 1 \
+  --lr 5e-6 --warmup "$warmup" --lr-schedule constant --weight-decay 0 --grad-clip 1 \
   --eval-n "$eval_n" --eval-every "$every" --rolling-save-every 0 --save-every "$steps" \
   --wandb-project poziomka-simopd --wandb-name "$(basename "$SIMOPD_OUT")"
 printf -v final "%s/step_%05d" "$SIMOPD_OUT" "$steps"

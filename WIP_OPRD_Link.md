@@ -941,7 +941,7 @@ wpływu długości treningu. Publikacja obu eksportów przez
 ### D26 · plan testu SimOPD od Run15
 
 `bash run_simopd.sh smoke` wykonuje trzy kroki. Osobny trening
-`bash run_simopd.sh train` startuje od Run15 na 50 kroków z LR 5e-6,
+`bash run_simopd.sh train` startuje od Run15 na 150 kroków z LR 5e-6,
 rozgrzewką 5 kroków, batchem 64 i ewaluacją co 25 kroków na 64 promptach.
 Każdy tryb zapisuje własny końcowy eksport.
 
