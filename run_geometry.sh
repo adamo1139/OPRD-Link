@@ -7,6 +7,7 @@ assets=${LINK_ASSETS:-/media/nvme_2tb/maked/poziomka_oprd_bridge}
 data=${SFT_DATA:-$root/data/d22-v8-jakosc50-off-20k}
 export LINK_STUDENT="$assets/models/poziomka_instruct_eksperyment_bieg15_5214."
 export LINK_ADAPTER="$root/adapter/white-v03.pt"
+export LINK_GPU_WAIT_SECONDS=${LINK_GPU_WAIT_SECONDS:-90}
 export LINK_PARALLEL=pp6 LINK_OBJECTIVE=link-v4
 case "${1:-all}" in
   all) terms=(corr var cov) ;;

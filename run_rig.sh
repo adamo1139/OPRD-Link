@@ -53,12 +53,25 @@ for arg in "$@"; do
       exit 1 ;;
   esac
 done
-# Fail before allocating anything if the previous training still owns a GPU.
-GPU_PROCESSES=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader)
-if [[ -n "$GPU_PROCESSES" ]]; then
-  echo "GPU compute processes are active. Finish the current training before launching OPRD-Link." >&2
-  exit 1
-fi
+# SGLang workers can outlive their launcher briefly between runs.
+gpu_wait=${LINK_GPU_WAIT_SECONDS:-0}
+[[ "$gpu_wait" =~ ^[0-9]+$ ]] || { echo "Invalid LINK_GPU_WAIT_SECONDS" >&2; exit 2; }
+deadline=$((SECONDS + 10#$gpu_wait))
+first_check=1
+while true; do
+  GPU_PROCESSES=$(nvidia-smi --query-compute-apps=pid --format=csv,noheader)
+  [[ -n "$GPU_PROCESSES" ]] || break
+  if (( SECONDS >= deadline )); then
+    echo "GPU compute processes still active. Training has not started." >&2
+    nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv >&2
+    exit 1
+  fi
+  if (( first_check )); then
+    echo "Waiting up to ${gpu_wait}s for GPU processes to exit..."
+    first_check=0
+  fi
+  sleep 2
+done
 if [[ -n "${CUDA_HOME_SGLANG:-}" ]]; then
   export CUDA_HOME="$CUDA_HOME_SGLANG"
   export PATH="$CUDA_HOME/bin:$PATH"
