@@ -733,3 +733,17 @@ Eval co 25, jeden eksport step_00050 na wariant. Porównać trzy przebiegi
 Fixed NLL, puste odpowiedzi, ucięcia i anchor_trace_ratio pomagają wykryć
 degradację. Surowe straty mają różne skale. Bez kontroli z samym replay
 porównanie mierzy różnice między geometriami przy wspólnym SFT.
+
+### D24 wyniki i D25 · Var + SFT od Run15
+
+Trzy pomiary Łodygi na checkpoint dały średnie Var 2,36 (T1 2,58, T2 2,15),
+Corr 2,27 (2,59 i 1,95), Cov 2,17 (2,28 i 2,05). Wynik Run15 wynosił 2,25.
+D25 wydłuża jednofazowy trening Var do 1000 kroków od Run15 z tymi samymi
+ustawieniami. Łącznie 64 000 odpowiedzi i 8000 rozmów replay. Eval co 25,
+rolling co 50 z pominięciem kroków stałego zapisu 250, 500, 750 i 1000.
+
+Na riggu po zatrzymaniu serwerów ewaluacji uruchomić `bash run_d25.sh`.
+Skrypt publikuje trzy modele D24 na publicznych repozytoriach RockTheBoat,
+sprawdza pliki na konkretnych rewizjach i po weryfikacji wszystkich usuwa
+lokalne wagi D24. Następnie sprawdza miejsce i startuje D25.
+Po zakończonej archiwizacji sam trening uruchamia `bash run_geometry.sh var1000`.
