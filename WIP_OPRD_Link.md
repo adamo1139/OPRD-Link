@@ -709,35 +709,208 @@ powyżej tego progu. Normy gradientów LINK/PowerOPD/SFT nadal mają cele
 
 ### D24 · porównanie trzech składników geometrii od Run15
 
+**Var-50 uzyskał najwyższą średnią w D24 (2,36).** Wyprzedził Corr o 0,09
+i Cov o 0,19. Względem Run15 zyskał po 0,12 punktu w obu turach. Najwięcej
+zyskał w rolach i ekstrakcji, a stracił w matematyce i rozumowaniu.
+Do dłuższego treningu D25 wybraliśmy Var. Wpływ samego replay SFT pozostaje
+otwartym pytaniem.
+
+#### Pytanie i protokół
+
 Łodyga dała 1,85 dla balance-100 i 1,89 dla equal-250. Zmiana od kroku
 126 objęła naraz składniki geometrii, proporcje norm, EMA i restart
-optymalizatora. Te wyniki nie izolują wpływu żadnego z tych czynników.
+optymalizatora. D24 sprawdza, który pojedynczy składnik geometrii
+najlepiej współpracuje z replay SFT przy wspólnym budżecie treningowym.
 
-Po zatrzymaniu serwera ewaluacji na riggu uruchomić `bash run_geometry.sh`.
-Pojedynczy wariant można uruchomić argumentem `corr`, `var` lub `cov`.
-Każdy startuje z Run15, ma 50 kroków, seed 0, LR 5e-6, warmup 5,
-64 odpowiedzi on-policy i replay 8 rozmów na krok. Te same prompty
-i kolejność replay, generacje mogą się różnić. W blokach i embeddingu
-cel udziału norm gradientów to 50% geometrii i 50% SFT, EMA 0,8 co krok.
-Pierwsza norma SFT ustala skalę grupy. Głowica i końcowa norma uczą się
-tylko z SFT. Routery zamrożone. Brak przebiegu PowerOPD. Nauczyciel
-dostarcza cele geometryczne oraz logp do monitorowania KL.
+Każdy wariant startował od Run15. W 50 krokach wykorzystano 3200 odpowiedzi
+on-policy (64 na krok) i 400 rozmów replay (8 na krok). Seed 0, LR 5e-6,
+warmup 5 kroków, następnie stały LR. Kolejność promptów i replay była
+wspólna, generacje ucznia mogły się różnić. W blokach i embeddingu
+docelowy udział norm gradientów wynosił 50% geometrii i 50% SFT, z EMA 0,8
+aktualizowaną co krok. Pierwsza norma SFT ustalała skalę grupy. Głowica
+i końcowa norma uczyły się tylko z SFT. Routery były zamrożone. PowerOPD
+wyłączono. Nauczyciel dostarczał cele geometryczne i logp do monitorowania KL.
 
-- corr minimalizuje 1 minus cosinus wycentrowanych projekcji.
-- var dopasowuje odchylenia standardowe współrzędnych.
-- cov dopasowuje macierze kowariancji podzielone przez ślad, włącznie z przekątną.
+Po zwolnieniu GPU na riggu `bash run_geometry.sh` uruchamia wszystkie
+warianty. Argument `corr`, `var` lub `cov` wybiera jeden trening.
+W katalogu `runs/` każdy przebieg ma własny `metrics.jsonl` i eksport `step_00050`.
 
-Wszystkie trzy metryki zostają w logach, gradient LINK pochodzi z jednej.
-Eval co 25, jeden eksport step_00050 na wariant. Porównać trzy przebiegi
-Łodygi każdego modelu przy tych samych ustawieniach, obie tury i kategorie.
-Fixed NLL, puste odpowiedzi, ucięcia i anchor_trace_ratio pomagają wykryć
-degradację. Surowe straty mają różne skale. Bez kontroli z samym replay
-porównanie mierzy różnice między geometriami przy wspólnym SFT.
+| Wariant | Katalog treningu |
+|---|---|
+| Corr | `link-v04-corr-sft50-20261227-003519` |
+| Var | [`link-v04-var-sft50-20261227-003519`](https://forge.coreweave.com/wandb/adamo1139-no/poziomka-oprd-link/runs/lpda5wf3) |
+| Cov | [`link-v04-cov-sft50-20261227-013714`](https://forge.coreweave.com/wandb/adamo1139-no/poziomka-oprd-link/runs/1eh13xep) |
 
-### D24 wyniki i D25 · Var + SFT od Run15
+#### Łodyga · trzy ewaluacje każdego checkpointu
 
-Trzy pomiary Łodygi na checkpoint dały średnie Var 2,36 (T1 2,58, T2 2,15),
-Corr 2,27 (2,59 i 1,95), Cov 2,17 (2,28 i 2,05). Wynik Run15 wynosił 2,25.
+Zakres obejmuje minimum i maksimum z trzech ocen tego samego checkpointu.
+Każdy wariant D24 trenowaliśmy jeden raz. Rozrzut ocen nie mierzy
+zmienności między niezależnymi treningami.
+
+| Model | Średnia | Zakres | T1 | T2 | Polski | Puste tury |
+|---|---:|---:|---:|---:|---:|---:|
+| Run15 | 2,25 | 2,16–2,31 | 2,46 | 2,03 | 94% | 0 |
+| v0.4 stałe wagi 100 | 2,27 | 2,00–2,42 | 2,53 | 2,02 | 91% | 0 |
+| balance-100 | 1,85 | 1,79–1,89 | 2,10 | 1,59 | 93% | 0 |
+| equal-250 | 1,89 | 1,87–1,91 | 2,04 | 1,74 | 94% | 0 |
+| Corr-50 | 2,27 | 2,25–2,30 | **2,59** | 1,95 | 92% | 0 |
+| Var-50 | **2,36** | 2,30–2,42 | 2,58 | **2,15** | 94% | 0 |
+| Cov-50 | 2,17 | 2,12–2,25 | 2,28 | 2,05 | **96%** | 0 |
+
+| Model | Piśmiennictwo | Role | Rozumowanie | Matematyka | Kod | Ekstrakcja | Ścisłe | Humanistyka |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Run15 | 3,12 | 3,52 | 2,05 | 1,72 | 0,95 | 0,93 | 2,50 | 3,20 |
+| v0.4 stałe wagi 100 | 3,38 | 3,92 | 1,73 | 1,33 | 0,63 | 1,25 | 2,46 | 3,47 |
+| balance-100 | 2,97 | 3,17 | 1,65 | 1,14 | 0,55 | 0,98 | 1,73 | 2,57 |
+| equal-250 | 2,88 | 2,87 | 2,00 | 1,32 | 0,83 | 0,95 | 2,00 | 2,23 |
+| Corr-50 | 3,13 | 3,80 | 1,90 | 1,13 | 0,88 | 1,60 | 2,42 | 3,33 |
+| Var-50 | 3,38 | 4,08 | 1,78 | 1,37 | 1,12 | 1,43 | 2,30 | 3,42 |
+| Cov-50 | 3,38 | 3,73 | 1,50 | 1,23 | 0,65 | 1,33 | 2,18 | 3,33 |
+| Var-50 − Run15 | +0,26 | +0,56 | −0,27 | −0,35 | +0,17 | +0,50 | −0,20 | +0,22 |
+
+Corr i Var różni zaledwie 0,01 w pierwszej turze. W drugiej Var prowadzi
+o 0,20. Corr osiągnął najwyższą ekstrakcję (1,60). Wszystkie trzy warianty
+ustępują Run15 w matematyce, rozumowaniu i naukach ścisłych. Najlepszy
+wcześniejszy wynik 2,47 dla WC1000 + SFT20k pochodzi z procedury dwuetapowej
+o innym budżecie.
+
+#### Ewaluacja podczas treningu
+
+KL i długości dotyczą 64 generacji na pomiar, a fixed NLL mierzymy na
+stałych prefiksach 32 rozmów walidacyjnych. K1 i K3 to estymatory KL
+na token. Limit odpowiedzi wynosił 256 tokenów.
+
+| Wariant | Krok | K1 | K3 | KL sekwencji | Długość | Ucięte | Fixed NLL |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Corr | 0 | 0,6504 | 0,6318 | 91,83 | 141,20 | 26,56% | 0,67079 |
+| Corr | 25 | 0,6585 | 0,6708 | 86,56 | 131,45 | 25,00% | 0,67209 |
+| Corr | 50 | 0,6487 | 0,6774 | 86,88 | 133,92 | 26,56% | 0,67729 |
+| Var | 0 | 0,6756 | 0,6596 | 96,51 | 142,86 | 28,12% | 0,67079 |
+| Var | 25 | 0,6479 | 0,6525 | 91,15 | 140,69 | 28,12% | 0,67104 |
+| Var | 50 | 0,6206 | 0,6245 | 86,85 | 139,95 | 26,56% | 0,67743 |
+| Cov | 0 | 0,6236 | 0,6224 | 90,37 | 144,91 | 26,56% | 0,67079 |
+| Cov | 25 | 0,6505 | 0,5997 | 93,44 | 143,66 | 28,12% | 0,67271 |
+| Cov | 50 | 0,6790 | 0,6677 | 87,58 | 128,98 | 23,44% | 0,68137 |
+
+Tylko w Var oba estymatory KL na token spadały w kolejnych pomiarach.
+Już w kroku 0 K1 dla identycznych wag różniło się o 0,0520 między Var
+i Cov. To prawie tyle, ile wyniósł spadek K1 w Var (0,0550). W Cov
+spadkowi KL sekwencji towarzyszyły krótsze odpowiedzi i wzrost K1.
+Fixed NLL wzrosło we wszystkich wariantach, odpowiednio o 0,97%, 0,99%
+i 1,58%. Różnica końcowego fixed NLL między Corr i Var wynosi tylko 0,00014.
+
+#### Jak zmieniały się pozostałe składniki geometrii
+
+Każdy wiersz pokazuje zmianę średniej z kroków 41–50 względem średniej
+z kroków 1–10. W logach zachowano wszystkie metryki. Gradient LINK
+pochodził tylko ze składnika wskazanego w pierwszej kolumnie.
+
+| Składnik LINK | Strata Corr ↓ | Strata Var ↓ | Strata Cov ↓ | WC MSE ↓ | Stosunek śladów | Replay NLL ↓ |
+|---|---:|---:|---:|---:|---:|---:|
+| Corr | **−3,71%** | +20,27% | +13,84% | +2,59% | +5,90% | +0,22% |
+| Var | +2,60% | **−31,12%** | −5,02% | −5,77% | −10,89% | −0,11% |
+| Cov | +0,74% | −10,42% | **−12,49%** | −2,76% | −2,95% | +0,62% |
+
+| Metryka | Corr · początek → koniec | Var · początek → koniec | Cov · początek → koniec |
+|---|---:|---:|---:|
+| `geo_corr` | 0,7705884 → 0,7419983 | 0,7715272 → 0,7915737 | 0,7700611 → 0,7757339 |
+| `geo_var` | 0,2163091 → 0,2601513 | 0,2125810 → 0,1464177 | 0,2159962 → 0,1934830 |
+| `geo_cov` | 0,0214416 → 0,0244085 | 0,0212575 → 0,0201913 | 0,0215285 → 0,0188388 |
+| `white_conditional_mse` | 0,0007640 → 0,0007838 | 0,0007616 → 0,0007176 | 0,0007641 → 0,0007430 |
+| `anchor_trace_ratio` | 2,0036681 → 2,1218318 | 1,9931922 → 1,7761491 | 2,0015168 → 1,9424309 |
+| `replay_nll` | 0,6065211 → 0,6078743 | 0,6061341 → 0,6054471 | 0,6062949 → 0,6100596 |
+
+Podczas optymalizacji Var i Cov obie te straty malały razem. W Corr
+rosły obie. To obserwacja na zmieniających się odpowiedziach ucznia.
+Do sprawdzenia hipotezy o konflikcie gradientów potrzebny jest pomiar
+ich cosinusów na tych samych przykładach przy tych samych wagach.
+Stosunek śladów równy 1 oznacza równość łącznej zmienności. D24 pozostawia
+otwarte pytanie, jaki stosunek sprzyja jakości odpowiedzi.
+
+#### Co mierzy Var
+
+W [link_v3.py](link_v3.py) zamrożony adapter White Conditional rzutuje
+stany na wspólne współrzędne kotwic. Dla każdej z 16 par warstw
+[link_v4.py](link_v4.py) oblicza statystyki osobno w każdym
+mikrobatchu. Niech $Z_S,Z_T\in\mathbb R^{N\times A}$ zawierają projekcje
+$N$ ważnych tokenów odpowiedzi na $A$ kotwic. Dla $N>1$ odejmujemy
+średnią każdej kolumny, otrzymując $X$. Dla jednego tokenu kod pomija
+centrowanie. Wyniki uśredniamy po warstwach i ważymy liczbą tokenów
+w mikrobatchu.
+
+$$
+C = X^\top X/N,\qquad t=\operatorname{tr}(C),\qquad
+s_j=\sqrt{C_{jj}+10^{-8}}.
+$$
+
+- Corr minimalizuje 1 minus wygładzony cosinus między spłaszczonymi macierzami $X_S$ i $X_T$. Zachowuje informację o zgodności pozycji tokenów.
+- Var dopasowuje odchylenia standardowe współrzędnych. Pełny wzór z kodu podano poniżej.
+- Cov minimalizuje kwadrat normy Frobeniusa różnicy macierzy $C/(t+10^{-8})$, włącznie z przekątną. Normalizacja usuwa niemal cały wpływ wspólnego przeskalowania aktywacji.
+
+$$
+\mathcal L_{\mathrm{Var}} =
+\frac{\lVert s_S-s_T\rVert_2^2}{t_T+10^{-6}}.
+$$
+
+Dla ustalonych projekcji permutacja wierszy jednej strony wewnątrz
+mikrobatcha zachowuje Var i Cov. Corr na ogół się zmienia. Var zależy
+od wyboru osi kotwic, więc wspólny obrót przestrzeni może zmienić wynik.
+
+**Interpretacja Wassersteina.** Niech $D_M=\operatorname{diag}(s_M^2)$
+dla $M\in\{S,T\}$. Dla wycentrowanych rozkładów Gaussa o diagonalnych
+kowariancjach koszt kwadratowy sumuje się po niezależnych osiach.
+
+$$
+W_2^2\bigl(\mathcal N(0,D_S),\mathcal N(0,D_T)\bigr)
+=\sum_j (s_{S,j}-s_{T,j})^2.
+$$
+
+To dokładnie licznik Var. Przybliżenie gaussowskie zachowuje tylko
+wariancje poszczególnych osi. Równość dotyczy tych dwóch modeli
+diagonalnych. Rzeczywiste aktywacje mogą mieć inne rozkłady i zależności.
+
+**Kształt i skala.** Dla $r_M=\lVert s_M\rVert_2$, $u_M=s_M/r_M$
+i $\rho=r_S/r_T$ rozwinięcie kwadratu daje również ze stabilizatorami
+
+$$
+\mathcal L_{\mathrm{Var}}
+=\frac{r_T^2}{t_T+10^{-6}}
+\left[(\rho-1)^2+2\rho(1-u_S^\top u_T)\right],
+\qquad r_T^2=t_T+A\cdot10^{-8}.
+$$
+
+Pierwszy składnik mierzy różnicę całkowitej skali. Drugi mierzy różnicę
+profilu odchyleń między kotwicami, z wagą zależną od skali. Po pominięciu
+stabilizatorów dla dodatnich śladów mnożnik przed nawiasem wynosi 1,
+a $\rho^2=t_S/t_T$. Średni stosunek śladów z logów nie wystarcza do
+odtworzenia średnich wkładów obu składników.
+
+#### Hipotezy i kolejne porównania
+
+Var mógł zachować większą swobodę przypisania aktywacji do tokenów niż
+Corr, a jednocześnie ograniczyć dryf skali pomijany przez Cov.
+Druga możliwość jest taka, że Var najmniej utrudniał uczenie z replay.
+D24 porównuje trzy kombinacje z SFT. Do oszacowania dodatkowej wartości
+sygnału nauczyciela potrzebna jest kontrola z samym replay.
+
+Po D25 proponujemy następujące próby z budżetem D24 i wspólnym zestawem ziaren losowych.
+
+1. **Kontrola SFT.** Użyć tych samych 400 rozmów w tej samej kolejności, 50 kroków i LR 5e-6. Porównać Łodygę, obie tury i kategorie z Var-50.
+2. **Osobno kształt i skala.** Porównać $1-u_S^\top u_T$ oraz $(\rho-1)^2$ przy tym samym udziale SFT. Wariant z $\log^2\rho$ symetrycznie karze skale odwrotne.
+3. **Log Variance.** Sprawdzić średni kwadrat różnic logarytmów odchyleń $A^{-1}\sum_j(\log s_{S,j}-\log s_{T,j})^2$. Nadaje większe znaczenie błędom względnym. Sprawdzić wrażliwość na stabilizator dla osi o małej wariancji.
+4. **Bures–Wasserstein.** Zachować skalę i uwzględnić zależności między kotwicami. Dla pełnych macierzy $B_M=C_M+10^{-8}I$ proponowany licznik ma postać
+
+$$
+d_B^2(B_S,B_T)=\operatorname{tr}\left(
+B_S+B_T-2(B_T^{1/2}B_SB_T^{1/2})^{1/2}\right).
+$$
+
+Po zachowaniu tylko przekątnych i podzieleniu przez $t_T+10^{-6}$
+otrzymujemy Var. Dla pełnych macierzy trzeba sprawdzić koszt obliczeń
+i stabilność gradientów przy małych wartościach własnych.
+
+### D25 · Var + SFT od Run15
+
 D25 startuje od Run15. Po pięciu krokach rozgrzewki LR wynosi 1e-5
 (Var-50 używał 5e-6). Przez 1000 kroków planujemy 64 000 odpowiedzi
 i 8000 rozmów replay. Eval co 25, rolling co 50 z pominięciem stałego
