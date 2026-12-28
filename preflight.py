@@ -1,10 +1,10 @@
 """Kontrola plikow, importow modelu i grouped_mm przed uruchomieniem serwerow."""
 
 import argparse
-import json
 from pathlib import Path
 import subprocess
 
+from check_weights import check_weights
 import common  # USE_TF=0 przed importem transformers
 import torch
 import torch.nn.functional as F
@@ -22,16 +22,7 @@ def main():
     )
     a = p.parse_args()
     for folder in (a.student, a.teacher):
-        root = Path(folder)
-        idx = root / "model.safetensors.index.json"
-        weights = (
-            set(json.loads(idx.read_text())["weight_map"].values())
-            if idx.exists()
-            else {"model.safetensors"}
-        )
-        for name in weights:
-            if not (root / name).is_file():
-                raise FileNotFoundError(root / name)
+        check_weights(Path(folder))
     config = AutoConfig.from_pretrained(a.student, trust_remote_code=True, local_files_only=True)
     # Konstrukcja na meta sprawdza tez zgodnosc remote code z API transformers.
     with torch.device("meta"):

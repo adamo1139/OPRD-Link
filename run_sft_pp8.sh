@@ -8,7 +8,7 @@ MODEL=${SFT_MODEL:-$ROOT/runs/white-power-1000steps-20261226-022214/step_01000}
 DATA=${SFT_DATA:-$ROOT/data/d22-v8-jakosc50-off-20k}
 MODE=${1:?Use prepare, smoke or train}
 shift
-test -s "$MODEL/model.safetensors" || { echo "Missing weights in $MODEL"; exit 1; }
+"$PY" "$HERE/check_weights.py" "$MODEL"
 export OMP_NUM_THREADS=1 TOKENIZERS_PARALLELISM=false
 case "$MODE" in
  prepare)
