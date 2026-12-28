@@ -16,11 +16,11 @@ m = json.loads((Path(sys.argv[1]) / "manifest.json").read_text())
 if m["limit"] != 2048 or any(m[k]["sha256"] != DIGEST[k] for k in ("train", "val")):
     raise ValueError("Expected the original D28 train and validation files")
 PY
-if (( $# == 0 )); then set -- user bs32 lr2; fi
+if (( $# == 0 )); then set -- user sft10k lr15; fi
 for mode in "$@"; do
     case "$mode" in
-      user|bs32|lr2) ;;
-      *) echo "Use user, bs32, lr2 or no arguments for all three"; exit 2 ;;
+      user|sft10k|lr15) ;;
+      *) echo "Use user, sft10k, lr15 or no arguments for all three"; exit 2 ;;
     esac
 done
 mkdir -p "$ROOT/runs"
@@ -28,14 +28,14 @@ exec 9>"$ROOT/runs/.d30.lock"
 flock -n 9 || { echo "D30 already running"; exit 1; }
 for mode in "$@"; do
     export SFT_TAG="run15-d30-$mode"
-    batch=64
+    extra=()
     lr=1e-5
     roles=assistant
     step=00313
     case "$mode" in
       user) roles=user-assistant ;;
-      bs32) batch=32; step=00625 ;;
-      lr2) lr=2e-5 ;;
+      sft10k) extra=(--max-steps 156); step=00156 ;;
+      lr15) lr=1.03e-4 ;;
     esac
     done_before=0
     for folder in "$ROOT/runs/$SFT_TAG-sft-pp8-train-"*/step_"$step"; do
@@ -56,8 +56,8 @@ for mode in "$@"; do
         sleep 2
     done
     if [[ -n "$busy" ]]; then echo "GPU processes still active: $busy"; exit 1; fi
-    echo "D30 $mode batch=$batch lr=$lr roles=$roles"
-    bash run_sft_pp8.sh train --global-batch-size "$batch" --lr "$lr" \
-      --loss-roles "$roles" --rolling-every 0
+    echo "D30 $mode batch=64 step=$step lr=$lr roles=$roles"
+    bash run_sft_pp8.sh train --global-batch-size 64 --lr "$lr" \
+      --loss-roles "$roles" --rolling-every 0 "${extra[@]}"
 done
 df -h "$ROOT"

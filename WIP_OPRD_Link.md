@@ -1155,15 +1155,17 @@ Po weryfikacji rewizji i SHA-256 usuwamy lokalne wagi D28 z kroków
 313 i rolling 300. Warianty D30 zostają lokalnie, po jednym eksporcie końcowym.
 Bez argumentów kolejka uruchamia wszystkie trzy, można podać wybrane nazwy.
 Ponowienie pomija zapisane kompletne modele. Od początku Run15, ta sama
-kolejność D22, jedna epoka, PP8, limit 2048, AdamW, rozgrzewka 5 aktualizacji,
-zamrożone routery. Batch 32 zmienia też liczbę aktualizacji na epokę.
+kolejność D22, maksymalnie jedna epoka, PP8, limit 2048, AdamW, rozgrzewka 5 aktualizacji,
+zamrożone routery. Wariant sft10k bierze pierwsze 9984 rozmowy D28 (156 pełnych
+batchy). Wariant lr15 przejmuje z Run15 tylko szczytowy LR. Zachowuje
+rozgrzewkę D28 i nadzór wyłącznie na odpowiedziach asystenta.
 
 | Nazwa | Batch | LR | Role w loss treningowym | Kroki |
 |---|---:|---:|---|---:|
 | D28 (kontrola) | 64 | 1e-5 | asystent | 313 |
 | user | 64 | 1e-5 | użytkownik i asystent | 313 |
-| bs32 | 32 | 1e-5 | asystent | 625 |
-| lr2 | 64 | 2e-5 | asystent | 313 |
+| sft10k | 64 | 1e-5 | asystent | 156 |
+| lr15 | 64 | 1.03e-4 | asystent | 313 |
 
 Maska user zgodna z szablonem v13 na 20 000 rozmów, dodatkowe 1 619 155
 tokenów łącznie z końcami wiadomości. CE uśredniamy po wszystkich targetach

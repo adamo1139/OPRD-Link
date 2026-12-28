@@ -118,6 +118,7 @@ def main():
     ).items():
         p.add_argument("--" + name.replace("_", "-"), type=int, default=val)
     p.add_argument("--lr", type=float, default=1e-5)
+    p.add_argument("--max-steps", type=int, help="Stop after this many updates in the first epoch")
     p.add_argument("--loss-roles", choices=("assistant", "user-assistant"), default="assistant")
     p.add_argument("--smoke", action="store_true")
     p.add_argument("--wandb-project", default="poziomka-oprd-link")
@@ -128,6 +129,7 @@ def main():
     if (
         min(a.global_batch_size, a.micro_sequences, a.eval_every, a.warmup_steps) < 1
         or a.micro_tokens < info["limit"]
+        or (a.max_steps is not None and a.max_steps < 1)
         or a.rolling_every < 0
         or a.moe_chunk_tokens < 0
         or not 0 < a.lr < 1
@@ -162,6 +164,9 @@ def main():
                 : 2 * a.global_batch_size
             ]
             val = val[:8]
+        if a.max_steps is not None:
+            train = train[: a.max_steps * a.global_batch_size]
+        a.train_sequences = len(train)
         if a.loss_roles == "user-assistant":
             from transformers import AutoTokenizer
             from sft_roles import add_user_targets
