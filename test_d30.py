@@ -101,6 +101,7 @@ class D30(unittest.TestCase):
                     lr=lr,
                     loss_roles=roles,
                     train_sequences=count,
+                    train_routers=mode == "bias",
                     router_bias_update_rate=1e-3 if mode == "bias" else 0,
                     rolling_every=0,
                     dataset=dict(

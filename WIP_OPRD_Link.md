@@ -1159,7 +1159,7 @@ logi i published.json z adresem rewizji, po czym zaczyna kolejny trening.
 Domyślnie kolejka uruchamia user i bias. Warianty sft10k i lr15 wymagają jawnego wskazania.
 Po błędzie publikacji uruchom ponownie `bash run_d30.sh`. Kolejka obsłuży istniejące eksporty bez powtarzania treningu. Od początku Run15, ta sama
 kolejność D22, maksymalnie jedna epoka, PP8, limit 2048, AdamW, rozgrzewka 5 aktualizacji,
-zamrożone macierze routerów. Wariant sft10k bierze pierwsze 9984 rozmowy D28 (156 pełnych
+zamrożone macierze routerów poza wariantem bias. Wariant sft10k bierze pierwsze 9984 rozmowy D28 (156 pełnych
 batchy). Wariant lr15 przejmuje z Run15 tylko szczytowy LR. Zachowuje
 rozgrzewkę D28 i nadzór wyłącznie na odpowiedziach asystenta.
 
@@ -1181,10 +1181,15 @@ w batchu. Walidacja zawsze na 71 368 tokenach asystenta. Porównujemy także
 Różnica 0,00029 nie przesądza o jakości rozmów.
 
 Po zakończeniu user uruchom samo `bash run_d30.sh bias`. Start z Run15,
-identyczne ustawienia jak w D28 poza aktualizacją `expert_bias` po każdym
+AdamW trenuje również macierze routerów z LR 1e-5. Dodatkowo aktualizujemy
+`expert_bias` po każdym
 kroku z szybkością 1e-3. Każda warstwa odejmuje średnią od znaku różnicy
 między średnim obciążeniem a liczbą przypisań eksperta. Liczymy wszystkie
 rzeczywiste tokeny treningowe raz, pomijając padding, walidację i ponowne
 obliczenia przy backward. W&B raportuje `router_bias_rms`,
 `router_peak_over_mean` i `router_unused_per_layer`. Przed publikacją
 sprawdzamy obecność niezerowych biasów we wszystkich 15 warstwach MoE.
+
+W D30-bias metryka `router_weight_delta_min` mierzy najmniejszą normę zmiany
+macierzy routera po kroku AdamW. Jeśli w pierwszym kroku któraś macierz
+się nie zmieni, trening zostanie zatrzymany.

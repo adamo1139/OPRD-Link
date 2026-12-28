@@ -11,12 +11,11 @@ class RouterBias:
         self.gates = list(gates)
         self.rate = rate
         if not self.gates or any(
-            g.weight.requires_grad
-            or g.expert_bias.dtype != torch.float32
+            g.expert_bias.dtype != torch.float32
             or "expert_bias" not in g.state_dict()
             for g in self.gates
         ):
-            raise ValueError("Expected frozen routers with persistent FP32 bias")
+            raise ValueError("Expected routers with persistent FP32 bias")
         self.counts = [
             torch.zeros_like(g.expert_bias, dtype=torch.long) for g in self.gates
         ]

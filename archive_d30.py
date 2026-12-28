@@ -49,6 +49,7 @@ def archive(folder, mode, base):
     )
     if (
         base.name != STUDENT
+        or a.get("train_routers", False) != (mode == "bias")
         or a.get("router_bias_update_rate", 0) != (1e-3 if mode == "bias" else 0)
         or any(a.get(k) != v for k, v in expected.items())
         or a["dataset"]["limit"] != 2048
@@ -67,7 +68,7 @@ def archive(folder, mode, base):
     routing = "Routers were frozen."
     if mode == "bias":
         routing = (
-            "Router weights were frozen. Expert selection biases used a "
+            "AdamW trained router weights at the same LR as the rest of the model. Expert selection biases used a "
             "zero-mean sign update at rate 1e-3 after each batch, excluding padding."
         )
         if (folder / WEIGHTS).exists():

@@ -119,6 +119,7 @@ def main():
         rolling_every=50,
     ).items():
         p.add_argument("--" + name.replace("_", "-"), type=int, default=val)
+    p.add_argument("--train-routers", action="store_true")
     p.add_argument("--router-bias-update-rate", type=float, default=0.0)
     p.add_argument("--lr", type=float, default=1e-5)
     p.add_argument("--max-steps", type=int, help="Stop after this many updates in the first epoch")
@@ -192,14 +193,20 @@ def main():
     steps = share(math.ceil(len(train) / a.global_batch_size) if not rank else None)
     model = build_model(a, device)
     router = None
-    if a.router_bias_update_rate:
+    if a.train_routers or a.router_bias_update_rate:
         from moe_fast import moe_blocks
         from sft_bias import RouterBias
 
-        router = RouterBias(
-            [block.gate for _, block in moe_blocks(model)], a.router_bias_update_rate
-        )
+        gates = [block.gate for _, block in moe_blocks(model)]
+        if a.train_routers:
+            for gate in gates:
+                gate.weight.requires_grad_(True)
+        if a.router_bias_update_rate:
+            router = RouterBias(gates, a.router_bias_update_rate)
     pairs = pipeline.masters(model)
+    if a.train_routers:
+        masters = dict(pairs)
+        router_pairs = [(g.weight, masters[g.weight]) for g in gates]
     params = [master for _, master in pairs]
     optimizer = torch.optim.AdamW(params, lr=a.lr, weight_decay=0, foreach=False)
     print(
@@ -233,6 +240,13 @@ def main():
         if router is not None:
             stats.update(router.update(stats["tokens"]))
         with torch.no_grad():
+            if a.train_routers:
+                # Compare the new FP32 AdamW weights with the previous forward copy.
+                delta = torch.stack([(m - p).norm() for p, m in router_pairs]).min()
+                dist.all_reduce(delta, op=dist.ReduceOp.MIN)
+                stats["router_weight_delta_min"] = delta.item()
+                if step == 1 and not stats["router_weight_delta_min"] > 0:
+                    raise RuntimeError("At least one router weight did not update")
             for param, master in pairs:
                 param.copy_(master)
         optimizer.zero_grad(set_to_none=True)

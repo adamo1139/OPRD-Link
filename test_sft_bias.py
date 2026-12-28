@@ -19,6 +19,25 @@ class Gate(torch.nn.Module):
 
 
 class TestBias(unittest.TestCase):
+    def test_adamw_and_bias(self):
+        import pipeline
+
+        g = Gate()
+        g.weight.requires_grad_(True)
+        tracker = RouterBias([g], 0.001)
+        pairs = pipeline.masters(g)
+        master = dict(pairs)[g.weight]
+        opt = torch.optim.AdamW([master], lr=1e-5, weight_decay=0)
+        x = torch.tensor([[3., 2., 1., 0.]])
+        with tracker.capture(torch.tensor([[True]])):
+            y = checkpoint(g, x, use_reentrant=False)[1]
+        y.square().sum().backward()
+        self.assertGreater(master.grad.norm().item(), 0)
+        opt.step()
+        tracker.update(1)
+        self.assertGreater((master - g.weight).norm().item(), 0)
+        self.assertGreater(g.expert_bias.norm().item(), 0)
+
     def test_padding_and_recompute(self):
         g = Gate()
         tracker = RouterBias([g], 0.001)

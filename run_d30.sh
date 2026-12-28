@@ -52,7 +52,7 @@ for mode in "$@"; do
     step=00313
     case "$mode" in
       user) roles=user-assistant ;;
-      bias) extra=(--router-bias-update-rate 1e-3) ;;
+      bias) extra=(--train-routers --router-bias-update-rate 1e-3) ;;
       sft10k) extra=(--max-steps 156); step=00156 ;;
       lr15) lr=1.03e-4 ;;
     esac
