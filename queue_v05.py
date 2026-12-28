@@ -18,18 +18,18 @@ MODES = ("spectrum", "corr", "cov", "bw", "var")
 STUDENT = "poziomka_instruct_eksperyment_bieg15_5214."
 
 
-def command(mode, data):
+def command(mode, data, steps=200):
     return [
         "bash",
         "run_rig.sh",
         "train",
-        *"""
+        *f"""
     --global-batch-size 64 --micro-sequences 4 --micro-tokens 2048
-    --seed 0 --steps 200 --lr 1e-5 --warmup-steps 5 --lr-schedule constant
+    --seed 0 --steps {steps} --lr 1e-5 --warmup-steps 5 --lr-schedule constant
     --weight-decay 0 --grad-clip 1 --power-weight 0 --geo-weight 1 --replay-weight 1
     --balance-gradients --balance-shares 0.5 0 0.5 --balance-ema 0.8 --balance-interval 1
     --replay-batch 8 --eval-every 25 --eval-n 64 --fixed-nll-factor 3
-    --rolling-save-every 0 --save-every 200 --wandb-project poziomka-oprd-link
+    --rolling-save-every 0 --save-every {steps} --wandb-project poziomka-oprd-link
     """.split(),
         "--replay-dir",
         str(data),

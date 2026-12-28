@@ -1038,3 +1038,29 @@ Kolejka przechodzi do następnego wariantu po błędzie, sprawdzając miejsce
 przed każdym treningiem. Obowiązują warunki zatrzymania v0.4 z mnożnikiem
 fixed NLL 3. Ponowne wywołanie pomija opublikowane modele, ponawia zaległe
 publikacje i uruchamia przerwane treningi od Run15, zachowując stare logi.
+
+#### Wyniki v0.5 i jeden dłuższy trening Cov
+
+Wszystkie cztery dodatkowe cele były aktywne przez 76 kroków od kroku
+125 włącznie. Stosunek śladów i udział drugiego celu w sumie norm gradientów
+pochodzą z kroków 176–200. Fixed NLL pochodzi z ewaluacji na kroku 200.
+Łodyga obejmuje po trzy przebiegi ewaluacji jednego treningu na wariant.
+
+| Wariant | Łodyga | Zakres | T2 | Fixed NLL | Stosunek śladów | Drugi cel |
+|---|---:|---|---:|---:|---:|---:|
+| Cov | 2,22 | 2,08–2,31 | 1,97 | 0,72167 | 1,1140 | 20,28% |
+| Spectrum | 2,05 | 1,95–2,12 | 1,80 | 0,71639 | 1,0966 | 22,74% |
+| BW | 2,04 | 1,98–2,08 | 1,72 | 0,72606 | 0,9784 | 36,70% |
+| Var | 2,04 | 1,97–2,14 | 1,86 | 0,72273 | 0,9989 | 0% |
+| Corr | 2,01 | 1,98–2,07 | 1,69 | 0,72269 | 1,1315 | 9,33% |
+
+Corr osiągnął najwyższy stosunek śladów i najniższą średnią Łodygi.
+Sam stosunek śladów słabo uzasadnia wymuszanie większej skali.
+Cov zakończył z najniższą stratą geo_cov (0,01585) i najlepszą T2 w v0.5,
+choć wynik T2 Run15 wynosił 2,03. Najniższy fixed NLL uzyskał Spectrum.
+
+Plan jednego treningu przez `bash run_cov300.sh`. Start od Run15, ustawienia
+Cov-200, zmieniamy długość na 300 kroków. Wagi z HF nie zawierają stanu
+AdamW ani historii balansowania. Eksport wyłącznie na kroku 300 zostaje
+lokalnie do ewaluacji. Porównać ogólny wynik i T2 z Cov-200 oraz Run15.
+Sprawdzić rzeczywistą liczbę kroków z aktywnym Cov.
