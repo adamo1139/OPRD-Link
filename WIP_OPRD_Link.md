@@ -979,24 +979,46 @@ o 31,12%, ale strata Corr wzrosła o 2,60% (ostatnie 10 wobec pierwszych 10
 kroków). W D25 stosunek śladów był bliski 1 już w okolicy kroku 200.
 Dalsza poprawa Var nie zapewniła przewagi w Łodydze.
 
-Proponujemy 100 kroków od Run15 przy LR 5e-6 i rozgrzewce 5 kroków.
-W każdym bloku utrzymujemy 50% normy gradientów dla SFT i 50% dla LINK,
-bez PowerOPD. Przez 50 kroków używamy Var jak w D24. Następnie porównujemy
-trzy kontynuacje z tego samego stanu optymalizatora, replay i generatorów.
-Jeśli eksport zawiera tylko wagi, każda gałąź wymaga identycznego restartu.
+#### Przejście sterowane wartością geo_var
 
-| Gałąź | Kroki 51–75 | Kroki 76–100 |
-|---|---|---|
-| Kontrola | Var | Var |
-| Var → Corr | liniowo wprowadzić Corr | 25% Var, 75% Corr |
-| Var → Cov | liniowo wprowadzić Cov | 25% Var, 75% Cov |
+Proponujemy wspólny start od Run15, LR 5e-6, rozgrzewkę 5 kroków i brak
+PowerOPD. W każdym bloku utrzymujemy 50% budżetu norm gradientów dla SFT
+i 50% dla LINK. Początkowo cały udział LINK przypada Var.
 
-Udziały w tabeli dotyczą budżetu norm gradientów LINK. Trzeba je mierzyć
-osobno dla każdej straty przed zsumowaniem. Cov porównuje kowariancje
-podzielone przez ślad, włącznie z przekątną. Corr porównuje wycentrowane
-projekcje sparowanych tokenów przez kosinus. Obie straty są w przybliżeniu
-niewrażliwe na wspólne przeskalowanie aktywacji ucznia, stąd pozostawienie Var.
+Po każdej aktualizacji liczymy średnią kroczącą m z ostatnich 50 globalnych
+wartości surowego geo_var, przed ważeniem strat. Pełne okno pozwala odnieść
+progi bezpośrednio do raportu D25. Do jego wypełnienia pozostajemy przy Var.
+Proponowany udział drugiej straty w budżecie LINK na kolejną aktualizację wynosi
 
-Ewaluacja co 25 kroków. Porównać Łodygę dla kroku 50 i wszystkich końcowych
-modeli na tych samych promptach i ziarnach, po trzy przebiegi. Śledzić też
+`w = 0.75 * clamp((0.030 - m) / 0.010, 0, 1)`.
+
+Var otrzymuje 1 − w. Przy wzroście błędu Var automatycznie odzyskuje udział.
+Ten sam współczynnik obowiązuje we wszystkich blokach. Wagi odnoszą się do
+norm gradientów przed zsumowaniem. Wymaga to osobnego pomiaru dla obu strat.
+Logujemy m, w i zmierzone udziały. Przy w = 0 nadal mierzymy obie straty.
+
+| Okno D25 | Średnia geo_var | Stosunek śladów | Hipotetyczny udział nowej straty w LINK |
+|---|---:|---:|---:|
+| 1–50 | 0,14762 | 1,767 | 0% |
+| 51–100 | 0,04871 | 1,244 | 0% |
+| 101–150 | 0,02329 | 1,027 | 50,3% |
+| 151–200 | 0,01842 | 1,003 | 75% |
+
+Progi są hipotezą na podstawie D25 przy LR 1e-5. Tabela pokazuje działanie
+reguły na historycznych oknach. Dokładny moment pierwszego przejścia wymaga
+logów z każdego kroku. Po zmianie celu trajektoria może się zmienić.
+
+Porównać trzy gałęzie przy takim samym całkowitym budżecie aktualizacji.
+Kontrola pozostaje przy Var. Dwie pozostałe stosują regułę odpowiednio
+dla Corr i Cov. Zachować te same ziarna i kolejność replay. Zapisać model
+przed pierwszym dodatnim udziałem nowej straty. Jeśli do końca treningu
+w pozostanie zerowe, nie doszło do testu drugiej straty.
+
+Cov porównuje kowariancje podzielone przez ślad, włącznie z przekątną.
+Corr porównuje wycentrowane projekcje sparowanych tokenów przez kosinus.
+Obie straty są w przybliżeniu niewrażliwe na wspólne przeskalowanie
+aktywacji ucznia, stąd pozostawienie części Var.
+
+Ewaluacja co 25 kroków. Porównać Łodygę przed przejściem i na końcu
+na tych samych promptach i ziarnach, po trzy przebiegi. Śledzić też
 fixed NLL, pętle, obie tury i stosunek śladów warstwami.
