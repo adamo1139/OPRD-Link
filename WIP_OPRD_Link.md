@@ -1152,9 +1152,12 @@ export HF_XET_CACHE=/media/nvme_2tb/maked/poziomka_link/hf-cache/xet
 
 Publikacja publiczna RockTheBoat/poziomka-instruct-Run15-SFT20k.
 Po weryfikacji rewizji i SHA-256 usuwamy lokalne wagi D28 z kroków
-313 i rolling 300. Warianty D30 zostają lokalnie, po jednym eksporcie końcowym.
+313 i rolling 300. Każdy końcowy checkpoint D30 trafia do publicznego
+`RockTheBoat/poziomka-instruct-Run15-D30-{user,sft10k,lr15}`.
+Po kontroli plików i SHA-256 na HF kolejka usuwa lokalne wagi, zachowuje
+logi i published.json z adresem rewizji, po czym zaczyna kolejny trening.
 Bez argumentów kolejka uruchamia wszystkie trzy, można podać wybrane nazwy.
-Ponowienie pomija zapisane kompletne modele. Od początku Run15, ta sama
+Po błędzie publikacji uruchom ponownie `bash run_d30.sh`. Kolejka obsłuży istniejące eksporty bez powtarzania treningu. Od początku Run15, ta sama
 kolejność D22, maksymalnie jedna epoka, PP8, limit 2048, AdamW, rozgrzewka 5 aktualizacji,
 zamrożone routery. Wariant sft10k bierze pierwsze 9984 rozmowy D28 (156 pełnych
 batchy). Wariant lr15 przejmuje z Run15 tylko szczytowy LR. Zachowuje

@@ -63,3 +63,56 @@ class D30(unittest.TestCase):
                 d.archive(root, True)
                 for folder in (final, rolling):
                     self.assertFalse((folder / d.WEIGHTS).exists())
+
+    def test_d30_retry_and_cleanup(self):
+        import archive_d30 as q
+        from geometry import file_hash
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            base = root / q.STUDENT
+            for mode, (step, count, lr, roles) in q.RECIPES.items():
+                run = root / f"run15-d30-{mode}-sft-pp8-train-test"
+                folder = run / f"step_{step:05d}"
+                folder.mkdir(parents=True)
+                weights = folder / q.WEIGHTS
+                weights.write_bytes(b"test")
+                digest = file_hash(weights)
+                (folder / "checkpoint_complete").touch()
+                a = dict(
+                    student=str(base),
+                    objective="sft",
+                    parallel="pp8",
+                    smoke=False,
+                    global_batch_size=64,
+                    warmup_steps=5,
+                    lr=lr,
+                    loss_roles=roles,
+                    train_sequences=count,
+                    rolling_every=0,
+                    dataset=dict(
+                        limit=2048,
+                        train=dict(sha256=q.DIGEST["train"]),
+                        val=dict(sha256=q.DIGEST["val"]),
+                    ),
+                )
+                (run / "args.json").write_text(json.dumps(a))
+                (run / "metrics.jsonl").write_text(
+                    json.dumps(dict(eval=True, step=step, targets=71368, loss=0.61))
+                )
+                with patch.object(q, "retry", side_effect=RuntimeError("HF failure")):
+                    with self.assertRaises(RuntimeError):
+                        q.archive(folder, mode, base)
+                self.assertTrue(weights.exists())
+                self.assertFalse((run / "published.json").exists())
+
+                def verified(*args, receipt):
+                    receipt.write_text(json.dumps(dict(sha256=digest)))
+                    return digest
+
+                with patch.object(q, "publish", side_effect=verified) as upload:
+                    q.archive(folder, mode, base)
+                    self.assertFalse(weights.exists())
+                    self.assertTrue((run / "published.json").exists())
+                    q.archive(folder, mode, base)
+                    self.assertTrue(upload.call_args.args[2].endswith("-" + mode))
