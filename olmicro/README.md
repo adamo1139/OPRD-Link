@@ -1,0 +1,22 @@
+# OPRD-Vanilla · Olmicro 810M
+
+Pytanie badawcze brzmi, jak szybko surowe MSE na kontynuacjach ucznia zmniejsza lukę NLL wobec nauczyciela. Oba checkpointy [Ai2](https://huggingface.co/allenai/olmicro-810m-base) pochodzą z pierwszego etapu pretrainingu, kroki 4000 i 191000 (20,97 i 1001,39 mld tokenów). Rewizje są w pair.json.
+
+Z głównego katalogu repo na riggu, po zwolnieniu GPU dla drugiej komendy
+
+```bash
+bash olmicro/run.sh prepare
+bash olmicro/run.sh pilot
+```
+
+Przygotowanie pobiera około 3,3 GB plików, weryfikuje SHA-256, tokenizuje WikiText-2 raw i tworzy osobny venv nad PyTorchem rigga. Wymaga uv i curl. OL_ROOT domyślnie wskazuje /media/nvme_2tb/maked/olmicro_oprd. Dodatkowo potrzeba miejsca na biblioteki, cache kompilacji i 1,62 GB na eksport. Launcher korzysta z 8 GPU, DDP, BF16 i FLA. Każda karta obsługuje 8 niezależnych prefiksów. Pierwsze uruchomienie kompiluje Triton.
+
+Pilot uruchamia smoke (2 aktualizacje, kontrola cache i zmian wag, 16 okien ewaluacji), a po sukcesie train od oryginalnego studenta. Można je uruchomić oddzielnie. Argumenty pilota dotyczą pełnego treningu. W&B zapisuje przebieg w olmicro-oprd, można wyłączyć przez --no-wandb. Po ostatnim kroku train zapisuje model HF w runs/.../step_00100. Brak uploadu, kasowania i zapisu optymalizatora.
+
+## Protokół pilota
+
+- 100 kroków, batch globalny 64, AdamW z kopiami FP32, LR 1e-5, rozgrzewka 5 kroków, clip 1, brak weight decay. Parametry pilota są propozycją dla tej pary modeli.
+- Losowe prefiksy 128 tokenów z WikiText-2 train. Uczeń co krok losuje 128 nowych tokenów z pełnego rozkładu przy T=1. Nauczyciel widzi dokładnie tę samą sekwencję.
+- [Równanie 6](https://arxiv.org/html/2606.06021v4#S3.SS1). Surowe MSE wyjść wszystkich 15 bloków przed końcowym RMSNorm. Średnia po cechach, tokenach kontynuacji do pierwszego EOS włącznie, warstwach i przykładach. Zamrożony nauczyciel, końcowy norm i głowica ucznia. Bez adapterów, CE, KL i normalizacji reprezentacji.
+- WikiText-2 test, pierwsze i ostatnie 64 pełne okna po 512 jak w sondzie Machiny. Każde okno daje 511 predykcji. Ocena startowa obu modeli i ucznia po krokach 1, 5, co 10 oraz na końcu. Ten test służy do monitorowania pilota. Do ostatecznej oceny po doborze hiperparametrów potrzebny będzie niezależny zbiór.
+- W metrics.jsonl metryka gap_closed_pct = 100 × (NLL_start − NLL_teraz) / (NLL_start − NLL_teacher). Zero to start, 100 to wynik nauczyciela, wartości ujemne to regresja. Interpretować wraz z response_tokens, prompt_tokens i elapsed_seconds. Spadek oprd_mse może wynikać z samej zmiany skali.

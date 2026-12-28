@@ -1,0 +1,74 @@
+import os
+import unittest
+import torch
+from train import vanilla, response_mask, gap_closed, Objective, states, rollout
+
+
+class Tests(unittest.TestCase):
+    def test_loss(self):
+        mask = response_mask(torch.tensor([[9, 9, 2], [3, 4, 9]]), 9)
+        self.assertEqual(mask.tolist(), [[True, False, False], [True, True, True]])
+        s = torch.tensor(
+            [[[2.0], [10.0], [10.0]], [[1.0], [2.0], [3.0]]], requires_grad=True
+        )
+        t = torch.zeros_like(s, requires_grad=True)
+        loss = vanilla([s, 2 * s], [t, t], mask)
+        self.assertAlmostEqual(loss.item(), (4 + 14 / 3) / 2 * 2.5, places=5)
+        loss.backward()
+        self.assertIsNone(t.grad)
+        self.assertEqual(s.grad[0, 1:].abs().sum(), 0)
+        self.assertGreater(s.grad[1, 2], 0)
+
+    def test_gap(self):
+        self.assertEqual(gap_closed(4, 2, 3), 50)
+        self.assertEqual(gap_closed(4, 2, 5), -50)
+
+    def test_small_olmicro(self):
+        from pathlib import Path
+
+        if not os.environ.get("OL_TEST_MODELS"):
+            self.skipTest("Set OL_TEST_MODELS to prepared asset root")
+        from transformers import AutoConfig, AutoModelForCausalLM
+
+        cfg = AutoConfig.from_pretrained(
+            Path(os.environ["OL_TEST_MODELS"]) / "student", trust_remote_code=True
+        )
+        cfg.hidden_size = 32
+        cfg.intermediate_size = 64
+        cfg.num_hidden_layers = 2
+        cfg.layer_types = ["linear_attention", "full_attention"]
+        cfg.num_attention_heads = cfg.num_key_value_heads = 2
+        cfg.linear_num_key_heads = cfg.linear_num_value_heads = 2
+        cfg.head_dim = cfg.linear_key_head_dim = cfg.linear_value_head_dim = 16
+        cfg.vocab_size = 128
+        cfg.pad_token_id = 127
+        cfg.eos_token_id = 126
+        cfg.embed_scale = 1.0
+        m = AutoModelForCausalLM.from_config(
+            cfg, trust_remote_code=True, attn_implementation="sdpa"
+        )
+        x = torch.randint(100, (2, 8))
+        ids, mask = rollout(m, x, 4)
+        self.assertEqual(ids.shape, (2, 12))
+        self.assertTrue(torch.equal(ids[:, :8], x))
+        with torch.no_grad():
+            pre = m.model(x, use_cache=True)
+            nxt = m.model(
+                ids[:, 8:9], past_key_values=pre.past_key_values, use_cache=True
+            )
+            full = m.model(ids[:, :9], use_cache=False)
+            torch.testing.assert_close(
+                nxt.last_hidden_state[:, -1],
+                full.last_hidden_state[:, -1],
+                atol=1e-4,
+                rtol=1e-4,
+            )
+            target = states(m.model, ids, 8)
+        loss = Objective(m.model)(ids, mask, [0.5 * t for t in target])
+        loss.backward()
+        for name, p in m.model.named_parameters():
+            if name.startswith("norm."):
+                self.assertIsNone(p.grad)
+            else:
+                self.assertIsNotNone(p.grad, name)
+                self.assertTrue(torch.isfinite(p.grad).all(), name)

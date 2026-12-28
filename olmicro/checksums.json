@@ -1,0 +1,16 @@
+{
+  "student/config.json": "dcee89726f93af0b588e234e0ec688f05178d6f514103dfeb1c45ca974d1053b",
+  "student/configuration_olmicro.py": "c02d1b5b3c9981464e3e35fe146f297cbf43be3c5406fa7858d645e648bac966",
+  "student/model.safetensors": "ada1edd66518f0e789df843220593a973c101104c8f63bc2275bb98a0ff27c4a",
+  "student/modeling_olmicro.py": "52ca5783cbb2e2d0889dc0b09ab3629d83df81fb70b0f0da3d207f28112a06b1",
+  "student/tokenizer.json": "18e309ad7f9c60037eaf26aca401a96128187cad2bdfa01a508dca7526bf6300",
+  "student/tokenizer_config.json": "13e92db3ac6c5feb9c35cc4f531fd5740ef28a9c5e1311671812c331550fa068",
+  "teacher/config.json": "dcee89726f93af0b588e234e0ec688f05178d6f514103dfeb1c45ca974d1053b",
+  "teacher/configuration_olmicro.py": "c02d1b5b3c9981464e3e35fe146f297cbf43be3c5406fa7858d645e648bac966",
+  "teacher/model.safetensors": "c5d36a5ac814281bfecda31812fca901d894a45fa654089ab301bb615c1b0547",
+  "teacher/modeling_olmicro.py": "52ca5783cbb2e2d0889dc0b09ab3629d83df81fb70b0f0da3d207f28112a06b1",
+  "teacher/tokenizer.json": "18e309ad7f9c60037eaf26aca401a96128187cad2bdfa01a508dca7526bf6300",
+  "teacher/tokenizer_config.json": "13e92db3ac6c5feb9c35cc4f531fd5740ef28a9c5e1311671812c331550fa068",
+  "wiki.parquet": "5f1bea067869d04849c0f975a2b29c4ff47d867f484f5010ea5e861eab246d91",
+  "wiki_train.parquet": "e83889baabc497075506f91975be5fac0d45c5290b6b20582c8cd1e853d0c9f7"
+}

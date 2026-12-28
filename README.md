@@ -1,5 +1,7 @@
 # OPRD-Link v0.1
 
+[Olmicro 810M — OPRD-Vanilla na riggu](olmicro/README.md)
+
 [Dziennik eksperymentów i wyniki](EXPERIMENTS.md)
 
 Pierwszy prototyp do [projektu badania](WIP_OPRD_Link.md). Kalibracja i trening wykorzystują wspólne ID tokenów. Testy CPU obejmują małe modele. Uruchomienie na docelowych 8 GPU wymaga sprawdzenia na riggu.

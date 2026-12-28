@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+ROOT=${OL_ROOT:-/media/nvme_2tb/maked/olmicro_oprd}
+BASE=${BASE_TRAIN_PY:-/media/nvme_2tb/maked/zakrecona_sroka/trainer/.venv-train/bin/python}
+V="$ROOT/.venv"
+PY="$V/bin/python"
+mkdir -p "$ROOT/runs"
+export HF_HOME="$ROOT/hf" OMP_NUM_THREADS=2 TOKENIZERS_PARALLELISM=false
+export TRITON_CACHE_DIR="$ROOT/triton" UV_CACHE_DIR="$ROOT/uv"
+export NCCL_SHM_DISABLE=1 NCCL_P2P_LEVEL=SYS NCCL_CUMEM_ENABLE=0
+export PYTORCH_ALLOC_CONF=expandable_segments:True
+mode=${1:-help}
+shift || true
+case "$mode" in
+ prepare)
+    if [[ ! -x "$PY" ]]; then uv venv --python "$BASE" "$V"; fi
+    uv pip install --python "$PY" --no-cache 'transformers==5.12.1' pyarrow 'numpy<2' einops ninja packaging
+    uv pip install --python "$PY" --no-cache --no-deps 'fla-core==0.5.2' 'flash-linear-attention==0.5.2'
+    site=$("$PY" -c 'import sysconfig;print(sysconfig.get_path("purelib"))')
+    "$BASE" -c 'import sysconfig;print(sysconfig.get_path("purelib"))' > "$site/rigga_torch.pth"
+    "$PY" -c 'import torch, transformers, wandb; print(torch.__version__, transformers.__version__)'
+    exec "$PY" -u prepare.py "$ROOT";;
+ pilot) bash run.sh smoke && exec bash run.sh train "$@"; exit 1;;
+ smoke) set -- --steps 2 --smoke "$@";;
+ train) ;;
+ *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot'; exit 2;;
+esac
+test -s "$ROOT/test.npy" || { echo 'Run prepare first'; exit 1; }
+export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}
+IFS=, read -ra dev <<< "$CUDA_VISIBLE_DEVICES"
+out="$ROOT/runs/vanilla-$mode-$(date +%Y%m%d-%H%M%S)"
+echo "$out"
+"$PY" -m torch.distributed.run --standalone --nproc-per-node="${#dev[@]}" train.py --root "$ROOT" --out "$out" "$@" 2>&1 | tee "$out.log"

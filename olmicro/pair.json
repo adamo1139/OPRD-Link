@@ -1,0 +1,14 @@
+{
+  "model": "allenai/olmicro-810m-base",
+  "tokens_per_step": 5242880,
+  "student": {
+    "branch": "stage1-step0004000",
+    "revision": "285da85a101f781fe38570d0c23618141a36a64f",
+    "tokens": 20971520000
+  },
+  "teacher": {
+    "branch": "stage1-step0191000",
+    "revision": "8c68c429fdbc276c13815242682d3c219388a101",
+    "tokens": 1001390080000
+  }
+}
