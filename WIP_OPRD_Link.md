@@ -970,7 +970,7 @@ Strata walidacyjna wyniosła 0,60907 na 128 przykładach.
 
 Różnica 0,03 jest mała względem rozrzutu. D27 zyskał względem v03 po SFT
 po 0,50 w rolach i humanistyce, tracąc 0,23 w matematyce i 0,18 w kodzie.
-Kontrola Run15 + SFT 20k pozostaje odłożona. Udział destylacji jest otwarty.
+Wynik późniejszej kontroli Run15 + SFT 20k opisuje D28.
 
 ### LINK v0.5 · pięć treningów po 200 kroków
 
@@ -1093,3 +1093,49 @@ i katalog danych, więc musi mieć tę samą wartość przy każdym wywołaniu.
 Oryginalny zbiór D22 pozostaje do kontroli Run15 + SFT20k. Nowy wariant
 zmienia jednocześnie dobór rozmów i limit długości. Jego walidacja obejmuje
 inne przykłady, więc wartości NLL nie są bezpośrednio porównywalne z D22.
+
+### D28 · Run15 + oryginalne SFT 20k
+
+[Przebieg PP8](https://forge.coreweave.com/wandb/adamo1139-no/poziomka-oprd-link/runs/99wn8zzi)
+zakończył 313 kroków na danych D22, LR 1e-5, limit 2048, zamrożone routery.
+Eval loss 0,60848 na 71 368 targetach. Łodyga 2,58 (2,54 / 2,75 / 2,43),
+T1 2,87, T2 2,28, PL 91%, zero pustych tur. Względem Run15 zysk 0,33.
+Trzy pomiary jednego checkpointu nie wykazały dodatkowej przewagi ścieżek
+WC1000 + SFT (2,47) i SimOPD150 + SFT (2,50). Porównanie nie izoluje
+wpływu maskowania, jakości, LR ani kolejnego przejścia po podzbiorze v8.
+
+### D29 · Audyt danych D28 i pauza w OPRD-Link
+
+[Wyniki train i val](audit_d28.json) można odtworzyć z katalogu D22.
+
+```bash
+python audit_d28.py /media/nvme_2tb/maked/poziomka_link/data/d22-v8-jakosc50-off-20k
+```
+
+Odtworzono próbkę z lokalnych plików v8 jakosc50, listy wykluczeń 2k
+i tokenizera Run15 z szablonem v13, seed 221. Po usunięciu dodanego później
+pola turns oba pliki mają identyczne SHA-256 jak w manifeście D28.
+W trakcie doboru 20 000 + 128 rozmów odpadło 459 zbyt długich kandydatów
+(2,23% sprawdzonych długości). To oszacowanie dla próbki.
+
+Train ma 6 / 71 / 19 212 / 2 / 709 rozmów z odpowiednio 1–5 odpowiedziami.
+Mediana długości 529 tokenów, p90 1434, p99 1922. Powyżej 1024 jest 4955.
+Średnia jakosc.ocena 61,63, mediana 61,4, p90 70,9. To oceny rozmów.
+Maska obejmuje wyłącznie treści asystenta wraz ze znacznikami trybu OFF
+i końca odpowiedzi (11 859 086 z 14 295 622 tokenów).
+
+| Tura | Liczba | Prefiks p50 | Prefiks p90 | Nadzorowane tokeny | Odpowiedzi Minitrona |
+|---|---:|---:|---:|---:|---:|
+| 1 | 20000 | 38 | 61 | 3955502 | 11453 |
+| 2 | 19994 | 210 | 539 | 3737895 | 19733 |
+| 3 | 19923 | 378 | 990 | 3953638 | 19674 |
+| 4 | 711 | 474 | 1014 | 105023 | 711 |
+| 5 | 709 | 620 | 1393 | 107028 | 709 |
+
+Prefiks to liczba tokenów przed pierwszym targetem tury, łącznie z nagłówkiem.
+Pochodzenie według meta.turn_models, obie wersje Minitrona 7B łącznie,
+6 pierwszych odpowiedzi bez pełnej informacji. T2+ to 66,65% targetów.
+Minitron odpowiada za 98,58% targetów T2+. Filtr wieloturowości zmieniłby
+zaledwie 6 rozmów. Krótkie historie i mała różnorodność generatorów
+są cechami próbki. Ich wpływ na wynik T2 wymagałby odrębnej kontroli.
+Prace nad LINK wstrzymane po audycie. Jakość bazy pozostaje hipotezą.

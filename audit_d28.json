@@ -1,0 +1,346 @@
+{
+  "train": {
+    "length": {
+      "n": 20000,
+      "mean": 714.781,
+      "total": 14295622,
+      "p50": 529,
+      "p90": 1434,
+      "p99": 1922,
+      "maximum": 2048
+    },
+    "turns": {
+      "3": 19212,
+      "5": 709,
+      "2": 71,
+      "1": 6,
+      "4": 2
+    },
+    "above_1024": 4955,
+    "per_turn": {
+      "1": {
+        "prefix": {
+          "n": 20000,
+          "mean": 42.504,
+          "total": 850084,
+          "p50": 38,
+          "p90": 61,
+          "p99": 110,
+          "maximum": 732
+        },
+        "targets": {
+          "n": 20000,
+          "mean": 197.775,
+          "total": 3955502,
+          "p50": 126,
+          "p90": 458,
+          "p99": 690,
+          "maximum": 1843
+        }
+      },
+      "2": {
+        "prefix": {
+          "n": 19994,
+          "mean": 278.373,
+          "total": 5565781,
+          "p50": 210,
+          "p90": 539,
+          "p99": 775,
+          "maximum": 1884
+        },
+        "targets": {
+          "n": 19994,
+          "mean": 186.951,
+          "total": 3737895,
+          "p50": 119,
+          "p90": 428,
+          "p99": 651,
+          "maximum": 1098
+        }
+      },
+      "3": {
+        "prefix": {
+          "n": 19923,
+          "mean": 502.352,
+          "total": 10008353,
+          "p50": 378,
+          "p90": 990,
+          "p99": 1345,
+          "maximum": 1959
+        },
+        "targets": {
+          "n": 19923,
+          "mean": 198.446,
+          "total": 3953638,
+          "p50": 126,
+          "p90": 446,
+          "p99": 682,
+          "maximum": 1368
+        }
+      },
+      "4": {
+        "prefix": {
+          "n": 711,
+          "mean": 562.363,
+          "total": 399840,
+          "p50": 474,
+          "p90": 1014,
+          "p99": 1341,
+          "maximum": 1527
+        },
+        "targets": {
+          "n": 711,
+          "mean": 147.712,
+          "total": 105023,
+          "p50": 106,
+          "p90": 328,
+          "p99": 459,
+          "maximum": 632
+        }
+      },
+      "5": {
+        "prefix": {
+          "n": 709,
+          "mean": 744.547,
+          "total": 527884,
+          "p50": 620,
+          "p90": 1393,
+          "p99": 1655,
+          "maximum": 1810
+        },
+        "targets": {
+          "n": 709,
+          "mean": 150.956,
+          "total": 107028,
+          "p50": 111,
+          "p90": 336,
+          "p99": 475,
+          "maximum": 624
+        }
+      }
+    },
+    "quality": {
+      "n": 20000,
+      "mean": 61.628,
+      "total": 1232561.1999999972,
+      "p50": 61.4,
+      "p90": 70.9,
+      "p99": 76.7,
+      "maximum": 81.3
+    },
+    "models": {
+      "1": {
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2-W8A8-INT8": 8528,
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2": 2925,
+        "bielik-11b-pl": 8149,
+        "private": 392,
+        "unknown": 6
+      },
+      "2": {
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2-W8A8-INT8": 19733,
+        "bielik-11b-pl": 261
+      },
+      "3": {
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2-W8A8-INT8": 19674,
+        "bielik-11b-pl": 249
+      },
+      "4": {
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2-W8A8-INT8": 711
+      },
+      "5": {
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2-W8A8-INT8": 709
+      }
+    },
+    "model_targets": {
+      "1": {
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2-W8A8-INT8": 1528764,
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2": 636367,
+        "bielik-11b-pl": 1732626,
+        "private": 54316,
+        "unknown": 3429
+      },
+      "2": {
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2-W8A8-INT8": 3681710,
+        "bielik-11b-pl": 56185
+      },
+      "3": {
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2-W8A8-INT8": 3897751,
+        "bielik-11b-pl": 55887
+      },
+      "4": {
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2-W8A8-INT8": 105023
+      },
+      "5": {
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2-W8A8-INT8": 107028
+      }
+    }
+  },
+  "val": {
+    "length": {
+      "n": 128,
+      "mean": 679.875,
+      "total": 87024,
+      "p50": 519,
+      "p90": 1313,
+      "p99": 1805,
+      "maximum": 1994
+    },
+    "turns": {
+      "3": 125,
+      "5": 2,
+      "2": 1
+    },
+    "above_1024": 29,
+    "per_turn": {
+      "1": {
+        "prefix": {
+          "n": 128,
+          "mean": 41.438,
+          "total": 5304,
+          "p50": 37,
+          "p90": 61,
+          "p99": 113,
+          "maximum": 118
+        },
+        "targets": {
+          "n": 128,
+          "mean": 180.914,
+          "total": 23157,
+          "p50": 120,
+          "p90": 404,
+          "p99": 557,
+          "maximum": 620
+        }
+      },
+      "2": {
+        "prefix": {
+          "n": 128,
+          "mean": 262.422,
+          "total": 33590,
+          "p50": 197,
+          "p90": 491,
+          "p99": 646,
+          "maximum": 676
+        },
+        "targets": {
+          "n": 128,
+          "mean": 176.828,
+          "total": 22634,
+          "p50": 115,
+          "p90": 364,
+          "p99": 586,
+          "maximum": 764
+        }
+      },
+      "3": {
+        "prefix": {
+          "n": 127,
+          "mean": 478.173,
+          "total": 60728,
+          "p50": 372,
+          "p90": 907,
+          "p99": 1299,
+          "maximum": 1360
+        },
+        "targets": {
+          "n": 127,
+          "mean": 194.984,
+          "total": 24763,
+          "p50": 119,
+          "p90": 432,
+          "p99": 592,
+          "maximum": 632
+        }
+      },
+      "4": {
+        "prefix": {
+          "n": 2,
+          "mean": 592.5,
+          "total": 1185,
+          "p50": 332,
+          "p90": 332,
+          "p99": 332,
+          "maximum": 853
+        },
+        "targets": {
+          "n": 2,
+          "mean": 199,
+          "total": 398,
+          "p50": 75,
+          "p90": 75,
+          "p99": 75,
+          "maximum": 323
+        }
+      },
+      "5": {
+        "prefix": {
+          "n": 2,
+          "mean": 832,
+          "total": 1664,
+          "p50": 442,
+          "p90": 442,
+          "p99": 442,
+          "maximum": 1222
+        },
+        "targets": {
+          "n": 2,
+          "mean": 208,
+          "total": 416,
+          "p50": 76,
+          "p90": 76,
+          "p99": 76,
+          "maximum": 340
+        }
+      }
+    },
+    "quality": {
+      "n": 128,
+      "mean": 61.748,
+      "total": 7903.799999999999,
+      "p50": 61.4,
+      "p90": 72.1,
+      "p99": 74.4,
+      "maximum": 78.8
+    },
+    "models": {
+      "1": {
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2-W8A8-INT8": 60,
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2": 13,
+        "bielik-11b-pl": 52,
+        "private": 3
+      },
+      "2": {
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2-W8A8-INT8": 128
+      },
+      "3": {
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2-W8A8-INT8": 127
+      },
+      "4": {
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2-W8A8-INT8": 2
+      },
+      "5": {
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2-W8A8-INT8": 2
+      }
+    },
+    "model_targets": {
+      "1": {
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2-W8A8-INT8": 10386,
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2": 1133,
+        "bielik-11b-pl": 10992,
+        "private": 646
+      },
+      "2": {
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2-W8A8-INT8": 22634
+      },
+      "3": {
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2-W8A8-INT8": 24763
+      },
+      "4": {
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2-W8A8-INT8": 398
+      },
+      "5": {
+        "bielik-pl-minitron-7b-nauka-lotnictwa-2-W8A8-INT8": 416
+      }
+    }
+  }
+}
