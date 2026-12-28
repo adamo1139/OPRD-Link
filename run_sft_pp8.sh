@@ -29,7 +29,7 @@ export PYTORCH_ALLOC_CONF=backend:native,expandable_segments:True
 export PYTORCH_CUDA_ALLOC_CONF="$PYTORCH_ALLOC_CONF"
 TAG=wc1000
 if [[ "$MODEL" == "$ASSETS/models/poziomka_instruct_eksperyment_bieg15_5214." ]]; then TAG=run15; fi
-OUT="$ROOT/runs/$TAG-sft-pp8-$MODE-$(date +%Y%m%d-%H%M%S)"
+OUT="$ROOT/runs/${SFT_TAG:-$TAG}-sft-pp8-$MODE-$(date +%Y%m%d-%H%M%S)"
 echo "$OUT"
 mkdir -p "$ROOT/runs"
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 "$PY" -m torch.distributed.run --standalone --nproc-per-node 8 \

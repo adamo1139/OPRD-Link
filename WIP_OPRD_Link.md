@@ -1071,3 +1071,25 @@ około 35,7% udziału Cov w budżecie LINK na podstawie średniej 0,025238.
 Eksport nie zawiera momentów AdamW, wag głównych FP32 ani stanu RNG.
 Optymalizator startuje od nowa z pięcioma krokami rozgrzewki do 1e-5.
 Ewaluacja co 25 kroków, jedyny zapis na kroku 400 zostaje lokalnie.
+
+Cov-400 zakończył się z fixed NLL 0,72005, K1 0,7340, K3 0,7249,
+28,13% uciętych i 0% pustych odpowiedzi. Łodyga 2,25 (2,27 / 2,22 / 2,26),
+T1 2,67 i T2 1,84. Względem Cov-200 pierwsza tura zyskała 0,22,
+a druga straciła 0,13. Sam wynik nie wyjaśnia przyczyny spadku T2.
+
+### Wieloturowe SFT z dłuższym kontekstem
+
+`bash run_multiturn.sh prepare` losuje 20 000 rozmów i 128 walidacyjnych
+z Polskich Spraw v8 (jakosc >= 50, thinking off, seed 221). Po opcjonalnej
+wiadomości systemowej wymagamy minimum dwóch pełnych par user/assistant.
+Cała rozmowa z szablonem musi zmieścić się w 4096 tokenach. Nadzorujemy
+wszystkie odpowiedzi asystenta. Manifest pokazuje rozkład liczby tur,
+liczbę rozmów powyżej 2048 tokenów i najdłuższą sekwencję w każdym podziale.
+
+`bash run_multiturn.sh smoke` sprawdza najdłuższe przykłady na PP8.
+`bash run_multiturn.sh train` wykonuje jedną epokę z zapisem tylko na końcu.
+Domyślny model to Run15, można ustawić SFT_MODEL. SFT_LIMIT zmienia limit
+i katalog danych, więc musi mieć tę samą wartość przy każdym wywołaniu.
+Oryginalny zbiór D22 pozostaje do kontroli Run15 + SFT20k. Nowy wariant
+zmienia jednocześnie dobór rozmów i limit długości. Jego walidacja obejmuje
+inne przykłady, więc wartości NLL nie są bezpośrednio porównywalne z D22.
