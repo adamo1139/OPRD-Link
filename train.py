@@ -249,6 +249,7 @@ def main():
     p.add_argument("--replay-dir")
     p.add_argument("--replay-batch", type=int, default=8)
     p.add_argument("--replay-weight", type=float, default=0.2)
+    p.add_argument("--var-curriculum", choices=("var", "spectrum", "cov", "corr", "bw"))
     p.add_argument("--geometry-only", choices=("geo_corr", "geo_var", "geo_cov"))
     p.add_argument("--equal-geometry", action="store_true")
     p.add_argument("--geo-cov-weight", type=float, default=0.1)
@@ -338,6 +339,9 @@ def main():
     if args.equal_geometry and not args.balance_gradients:
         p.error("--equal-geometry requires --balance-gradients")
     no_power = args.balance_gradients and args.balance_shares[1] == 0
+    if args.var_curriculum and (not no_power or args.equal_geometry or args.geometry_only
+                                or args.balance_interval != 1 or args.warm_start):
+        p.error("--var-curriculum requires fresh balanced LINK/SFT, interval 1, no other geometry mode")
     if args.geometry_only and (not no_power or args.equal_geometry):
         p.error("--geometry-only requires balanced LINK/SFT with zero PowerOPD share and no --equal-geometry")
     if no_power:

@@ -92,10 +92,28 @@ def compare_balanced(stage, pairs, ref, args, seqs, rows, link, full):
             stats = balance.train(
                 stage, seqs, link, args, "cpu", lambda *_: None, rows, dist.group.WORLD
             )
-        torch.testing.assert_close(stats["link_loss"], stats[term], rtol=1e-6, atol=1e-8)
+        torch.testing.assert_close(
+            stats["link_loss"], stats[term], rtol=1e-6, atol=1e-8
+        )
         assert "opd_surrogate" not in stats and stats["grad_share_power"] == 0
         assert abs(stats["grad_share_link"] - 0.5) < 1e-5
         assert stats["balance/head/sft_share"] == 1
+        assert all(torch.isfinite(m.grad).all() for _, m in pairs if m.grad is not None)
+
+    args.geometry_only = None
+    for mode in ("var", "corr", "cov", "spectrum", "bw"):
+        args.var_curriculum = mode
+        for _, m in pairs:
+            m.grad = None
+        balance = BlockBalance(stage, pairs, interval=1, shares=(0.5, 0.0, 0.5))
+        balance.history.extend([0.015] * 50)
+        stats = balance.train(
+            stage, seqs, link, args, "cpu", lambda *_: None, rows, dist.group.WORLD
+        )
+        expected = 0 if mode == "var" else 0.375
+        assert abs(stats["grad_share_aux"] - expected) < 1e-5, stats["grad_share_aux"]
+        assert abs(stats["grad_share_var"] - (0.5 - expected)) < 1e-5
+        assert abs(stats["grad_share_sft"] - 0.5) < 1e-5
         assert all(torch.isfinite(m.grad).all() for _, m in pairs if m.grad is not None)
 
 

@@ -972,7 +972,7 @@ Różnica 0,03 jest mała względem rozrzutu. D27 zyskał względem v03 po SFT
 po 0,50 w rolach i humanistyce, tracąc 0,23 w matematyce i 0,18 w kodzie.
 Kontrola Run15 + SFT 20k pozostaje odłożona. Udział destylacji jest otwarty.
 
-### LINK v0.5 · propozycja stopniowego przejścia od Var do Cov lub Corr
+### LINK v0.5 · pięć treningów po 200 kroków
 
 Hipoteza do sprawdzenia. D24 Var-50 zmniejszył błąd odchyleń standardowych
 o 31,12%, ale strata Corr wzrosła o 2,60% (ostatnie 10 wobec pierwszych 10
@@ -981,7 +981,7 @@ Dalsza poprawa Var nie zapewniła przewagi w Łodydze.
 
 #### Przejście sterowane wartością geo_var
 
-Proponujemy wspólny start od Run15, LR 5e-6, rozgrzewkę 5 kroków i brak
+Wszystkie warianty startują od Run15 z LR 1e-5 jak w D25, z rozgrzewką 5 kroków, bez
 PowerOPD. W każdym bloku utrzymujemy 50% budżetu norm gradientów dla SFT
 i 50% dla LINK. Początkowo cały udział LINK przypada Var.
 
@@ -995,7 +995,7 @@ Proponowany udział drugiej straty w budżecie LINK na kolejną aktualizację wy
 Var otrzymuje 1 − w. Przy wzroście błędu Var automatycznie odzyskuje udział.
 Ten sam współczynnik obowiązuje we wszystkich blokach. Wagi odnoszą się do
 norm gradientów przed zsumowaniem. Wymaga to osobnego pomiaru dla obu strat.
-Logujemy m, w i zmierzone udziały. Przy w = 0 nadal mierzymy obie straty.
+Logujemy m, w i zmierzone udziały. Corr i Cov mierzymy stale. Spectrum i BW liczymy tylko przy aktywnym drugim celu.
 
 | Okno D25 | Średnia geo_var | Stosunek śladów | Hipotetyczny udział nowej straty w LINK |
 |---|---:|---:|---:|
@@ -1008,17 +1008,33 @@ Progi są hipotezą na podstawie D25 przy LR 1e-5. Tabela pokazuje działanie
 reguły na historycznych oknach. Dokładny moment pierwszego przejścia wymaga
 logów z każdego kroku. Po zmianie celu trajektoria może się zmienić.
 
-Porównać trzy gałęzie przy takim samym całkowitym budżecie aktualizacji.
-Kontrola pozostaje przy Var. Dwie pozostałe stosują regułę odpowiednio
-dla Corr i Cov. Zachować te same ziarna i kolejność replay. Zapisać model
-przed pierwszym dodatnim udziałem nowej straty. Jeśli do końca treningu
-w pozostanie zerowe, nie doszło do testu drugiej straty.
+#### Nocna kolejka
 
-Cov porównuje kowariancje podzielone przez ślad, włącznie z przekątną.
-Corr porównuje wycentrowane projekcje sparowanych tokenów przez kosinus.
-Obie straty są w przybliżeniu niewrażliwe na wspólne przeskalowanie
-aktywacji ucznia, stąd pozostawienie części Var.
+Na riggu z wolnymi ośmioma GPU i aktywnymi poświadczeniami HF i W&B
+uruchomić `bash run_v05.sh`. Każdy wariant ma seed 0, batch 64 odpowiedzi,
+8 rozmów replay i ewaluację co 25 kroków. Kolejność wariantów jest stała.
 
-Ewaluacja co 25 kroków. Porównać Łodygę przed przejściem i na końcu
-na tych samych promptach i ziarnach, po trzy przebiegi. Śledzić też
-fixed NLL, pętle, obie tury i stosunek śladów warstwami.
+| Wariant | Drugi cel |
+|---|---|
+| spectrum | Suma kwadratów różnic pierwiastków z unormowanych wartości własnych kowariancji |
+| corr | Jeden minus kosinus między wycentrowanymi projekcjami sparowanych tokenów |
+| cov | Kwadrat normy Frobeniusa różnicy kowariancji podzielonych przez ich ślady |
+| bw | Kwadrat odległości Buresa–Wassersteina pełnych kowariancji podzielony przez ślad nauczyciela ze stabilizatorem |
+| var | Kontrola pozostaje przy samym Var i replay |
+
+Dla BW dodajemy do obu macierzy 1e-8 I. Macierze dla BW i Spectrum powstają
+w FP64. Po aktywacji drugiego celu liczymy osobny przebieg wsteczny dla tych
+samych odpowiedzi. Pole `var_mean` uwzględnia bieżący krok, `secondary_target`
+korzysta z poprzedniego okna. Porównujemy `grad_share_var`, `grad_share_aux`
+i `grad_share_sft`. EMA 0,8 wygładza normy, więc udziały mogą odbiegać od celu.
+Jeśli drugi cel nigdy się nie włączy, taki przebieg stanowi powtórzenie kontroli.
+
+Jedyny eksport to `step_00200`. Skrypt publikuje każdy model w publicznym
+repozytorium `RockTheBoat/poziomka-instruct-OPRD-Link-v05-<wariant>-200`.
+Po weryfikacji rewizji, plików i SHA-256 usuwa lokalne wagi i znacznik
+kompletności. Zostają metryki, konfiguracja i potwierdzenie publikacji.
+W razie błędu publikacji ponawia próbę po 30, 120 i 300 sekundach.
+Kolejka przechodzi do następnego wariantu po błędzie, sprawdzając miejsce
+przed każdym treningiem. Obowiązują warunki zatrzymania v0.4 z mnożnikiem
+fixed NLL 3. Ponowne wywołanie pomija opublikowane modele, ponawia zaległe
+publikacje i uruchamia przerwane treningi od Run15, zachowując stare logi.

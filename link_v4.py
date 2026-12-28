@@ -10,7 +10,37 @@ from geometry import file_hash
 from link_v3 import project
 
 
-def terms(pred, target):
+def next_share(history):
+    """Fraction of the LINK gradient budget for the next update."""
+    if len(history) < 50:
+        return 0.0
+    return 0.75 * min(1.0, max(0.0, (0.030 - sum(history) / len(history)) / 0.010))
+
+
+def spectral_loss(a, b, mode):
+    """Batched raw covariance matrices, one per local block."""
+    if mode == "spectrum":
+
+        def spectrum(c):
+            eig = torch.linalg.eigvalsh(c).clamp_min(0) + 1e-8
+            return (eig / eig.sum(-1, keepdim=True)).sqrt()
+
+        return (spectrum(a) - spectrum(b)).square().sum(-1)
+    if mode != "bw":
+        raise ValueError(mode)
+    # L^T A L has the same spectrum as B^(1/2) A B^(1/2), B = L L^T.
+    # B is a fixed target. Use double precision for rank-deficient batches.
+    ridge = 1e-8 * torch.eye(a.size(-1), dtype=torch.double, device=a.device)
+    x, y = a.double() + ridge, b.double() + ridge
+    factor = torch.linalg.cholesky(y)
+    eig = torch.linalg.eigvalsh(factor.mT @ x @ factor)
+    d = (x + y).diagonal(dim1=-2, dim2=-1).sum(-1) - 2 * eig.clamp_min(
+        1e-18
+    ).sqrt().sum(-1)
+    return (d.clamp_min(0) / (b.diagonal(dim1=-2, dim2=-1).sum(-1) + 1e-6)).float()
+
+
+def terms(pred, target, extra=None):
     """One value per layer, over valid response tokens of this microbatch."""
     if pred.shape != target.shape or pred.ndim != 3 or not pred.size(1):
         raise ValueError("Invalid LINK v4 projection shape")
@@ -22,13 +52,24 @@ def terms(pred, target):
         cov = x.transpose(1, 2) @ x / x.size(1)
         var = cov.diagonal(dim1=1, dim2=2)
         trace = var.sum(1)
-        return x, cov / (trace[:, None, None] + 1e-8), (var + 1e-8).sqrt(), trace
+        return x, cov, (var + 1e-8).sqrt(), trace
 
     x, cx, sx, tx = moments(pred)
     y, cy, sy, ty = moments(target)
     # Smoothed cosine remains finite for a flat student or a constant target.
     xy = (x * y).sum(2).mean(1)
+    result = {}
+    if extra:
+        # Form Gram matrices in FP64 before adding the ridge on short batches.
+        def gram(z):
+            z = z.double()
+            return z.mT @ z / z.size(1)
+
+        result["geo_" + extra] = spectral_loss(gram(x), gram(y), extra).float()
+    cx = cx / (tx[:, None, None] + 1e-8)
+    cy = cy / (ty[:, None, None] + 1e-8)
     return dict(
+        **result,
         geo_corr=1 - (xy + 1e-8) / ((tx + 1e-8) * (ty + 1e-8)).sqrt(),
         geo_var=(sx - sy).square().sum(1) / (ty + 1e-6),
         geo_cov=(cx - cy).square().sum((1, 2)),
@@ -46,15 +87,21 @@ def equal_weights(stats):
     return tuple(scale[0] / v for v in scale)
 
 
-def geometry(states, mb, link, offset, weight, cov_weight=0.1, coefficients=None):
+def geometry(
+    states, mb, link, offset, weight, cov_weight=0.1, coefficients=None, extra=None
+):
     pred = project(states, mb, link)
     target = torch.cat([r["z"][0, offset : offset + len(pred)] for r in mb], 1).to(
         pred.device
     )
     scale = pred.size(1) / link["depth"]
-    values = {k: v.sum() * scale for k, v in terms(pred, target).items()}
+    values = {k: v.sum() * scale for k, v in terms(pred, target, extra).items()}
     coeff = coefficients if coefficients is not None else (1.0, 0.1, cov_weight)
-    loss = weight * sum(c * values[k] for c, k in zip(coeff, GEO_TERMS) if c)
+    loss = (
+        weight * values["geo_" + extra]
+        if extra
+        else weight * sum(c * values[k] for c, k in zip(coeff, GEO_TERMS) if c)
+    )
     return loss, dict(values, link_loss=loss.detach())
 
 

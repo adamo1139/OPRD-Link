@@ -182,7 +182,8 @@ def stage_loss(model, mb, x, link, args, device):
         from link_v4 import geometry
         loss, stats = geometry(states, mb, link, model.offset, args.geo_weight,
                                cov_weight=getattr(args, "geo_cov_weight", 0.1),
-                               coefficients=getattr(args, "geo_coefficients", None))
+                               coefficients=getattr(args, "geo_coefficients", None),
+                               extra=getattr(args, "spectral_term", None))
     elif args.objective in LOCAL_WHITE:
         from link_v3 import local_loss
         loss = local_loss(states, mb, link, model.offset)
@@ -233,6 +234,8 @@ def train_pipeline(model, seqs, link, args, device, progress):
         keys += ["link_loss", "white_conditional_mse"]
         if args.objective == "link-v4":
             keys += ["geo_corr", "geo_var", "geo_cov", "anchor_trace_ratio"]
+            if getattr(args, "spectral_term", None):
+                keys.append("geo_" + args.spectral_term)
         if not link_only and args.objective in ("link-v3-poweropd", "link-v4"):
             keys.append("power_weighted")
     elif args.objective != "poweropd":
