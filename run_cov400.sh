@@ -1,5 +1,5 @@
 #!/bin/bash
-# Single independent continuation-length comparison. Keep the final model for eval.
+# Continue the published Cov-200 weights for steps 201 through 400. Keep the final model for eval.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 root=${LINK_ROOT:-/media/nvme_2tb/maked/poziomka_link}
@@ -15,21 +15,26 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from queue_v05 import STUDENT, command, checkpoint_budget
+from queue_v05 import command, checkpoint_budget
+from link_v4 import published_step
 
 root, assets = map(Path, sys.argv[1:])
-student = assets / "models" / STUDENT
+student = root / "eval-v05/cov"
+source = root / "runs/link-v05-cov-200"
 data = Path(os.environ.get("SFT_DATA", root / "data/d22-v8-jakosc50-off-20k"))
-out = root / "runs" / time.strftime("link-v05-cov-300-%Y%m%d-%H%M%S")
+out = root / "runs" / time.strftime("link-v05-cov-400-%Y%m%d-%H%M%S")
 for path in (student / "config.json", Path(os.environ["LINK_ADAPTER"]),
              data / "manifest.json", data / "train.jsonl", data / "val.jsonl"):
     if not path.is_file() or not path.stat().st_size:
         sys.exit(f"Missing {path}")
 checkpoint_budget(out.parent, student, False)
+if published_step(source, student, "cov") != 200:
+    sys.exit("Expected Cov-200")
 os.environ.update(LINK_STUDENT=str(student), LINK_OUT=str(out))
 print(out)
-subprocess.run(command("cov", data, steps=300), check=True)
-final = out / "step_00300"
+cmd = command("cov", data, steps=400)
+subprocess.run(cmd + ["--warm-start", "--published-run", str(source)], check=True)
+final = out / "step_00400"
 if not (final / "checkpoint_complete").is_file() or not (final / "model.safetensors").stat().st_size:
     sys.exit(f"Incomplete export {final}")
 print("Saved", final)

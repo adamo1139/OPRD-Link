@@ -1,5 +1,6 @@
 """Blockwise norm balancing for sequential PP6 backward passes."""
 
+import json
 import math
 from collections import defaultdict, deque
 from types import SimpleNamespace
@@ -60,6 +61,36 @@ class BlockBalance:
         for p, master in pairs:
             self.groups[group_name(names[id(p)], model.offset)].append(master)
         self.ema, self.weights, self.scale = {}, {}, {}
+
+    def restore_history(self, path):
+        """Replay the recorded per-block norm measurements without any model passes."""
+        from link_v4 import next_share
+
+        step = 0
+        with path.open() as stream:
+            for line in stream:
+                row = json.loads(line)
+                if row.get("eval"):
+                    continue
+                step += 1
+                if row["step"] != step:
+                    raise ValueError("Non-contiguous balance history")
+                self.secondary = row["secondary_target"]
+                for group in self.groups:
+                    for term in ("sft", "link", "aux"):
+                        if self.fraction(group, term):
+                            prefix = f"balance/{group}/{term}"
+                            value = self.coefficient(group, term, row[prefix + "_norm"])
+                            if not math.isclose(
+                                value, row[prefix + "_weight"], rel_tol=1e-6
+                            ):
+                                raise ValueError(
+                                    f"Balance mismatch at {step}: {prefix}"
+                                )
+                self.history.append(row["geo_var"])
+        if step != self.start_step:
+            raise ValueError("Incomplete balance history")
+        return next_share(self.history)
 
     def fraction(self, group, term):
         if term == "aux":

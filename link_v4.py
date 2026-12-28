@@ -132,16 +132,51 @@ def stop_reason(initial, current, nll_factor=1.35):
     return None
 
 
-def warm_start(args, adapter_identity, digest):
-    """Accept only a completed rolling export with matching Run15 provenance."""
-    root = Path(args.student).resolve(strict=True)
-    if root.parent.name != "rolling" or not (root / "checkpoint_complete").is_file():
-        raise ValueError("Expected a complete rolling checkpoint")
-    step = int(root.name.removeprefix("step_"))
-    if root.name != f"step_{step:05d}" or not 0 < step < args.steps:
-        raise ValueError("Invalid warm start step")
-    run = root.parent.parent
+def published_step(run, root, mode):
     previous = json.loads((run / "args.json").read_text())
+    step = previous["steps"]
+    receipt = json.loads((run / "published.json").read_text())
+    rev = receipt["url"].split("/")[-1]
+    expected = f"https://huggingface.co/RockTheBoat/poziomka-instruct-OPRD-Link-v05-{mode}-{step}/tree/{rev}"
+    if (
+        previous["var_curriculum"] != mode
+        or receipt["url"] != expected
+        or len(rev) != 40
+    ):
+        raise ValueError("Wrong published geometry checkpoint")
+    if file_hash(root / "model.safetensors") != receipt["sha256"]:
+        raise ValueError("Published weights do not match the run")
+    return step
+
+
+def warm_start(args, adapter_identity, digest):
+    """Validate a rolling export or the exact published curriculum checkpoint."""
+    root = Path(args.student).resolve(strict=True)
+    if getattr(args, "published_run", None):
+        run = Path(args.published_run)
+        step = published_step(run, root, args.var_curriculum)
+        previous = json.loads((run / "args.json").read_text())
+        for key in (
+            "balance_gradients",
+            "balance_interval",
+            "balance_shares",
+            "balance_ema",
+        ):
+            if previous[key] != getattr(args, key):
+                raise ValueError(f"Balance mismatch: {key}")
+    else:
+        if (
+            root.parent.name != "rolling"
+            or not (root / "checkpoint_complete").is_file()
+        ):
+            raise ValueError("Expected a complete rolling checkpoint")
+        step = int(root.name.removeprefix("step_"))
+        if root.name != f"step_{step:05d}":
+            raise ValueError("Invalid warm start folder")
+        run = root.parent.parent
+        previous = json.loads((run / "args.json").read_text())
+    if not 0 < step < args.steps:
+        raise ValueError("Invalid warm start step")
     for key in (
         "objective",
         "seed",

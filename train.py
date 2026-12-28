@@ -245,7 +245,8 @@ def main():
                    metavar=("LINK", "POWER", "SFT"))
     p.add_argument("--balance-interval", type=int, default=10)
     p.add_argument("--balance-ema", type=float, default=0.95)
-    p.add_argument("--warm-start", action="store_true", help="LINK v4 rolling weights only, fresh optimizer")
+    p.add_argument("--warm-start", action="store_true", help="LINK v4 weights, fresh optimizer")
+    p.add_argument("--published-run", help="Original v0.5 run with upload receipt and gradient history")
     p.add_argument("--replay-dir")
     p.add_argument("--replay-batch", type=int, default=8)
     p.add_argument("--replay-weight", type=float, default=0.2)
@@ -339,9 +340,11 @@ def main():
     if args.equal_geometry and not args.balance_gradients:
         p.error("--equal-geometry requires --balance-gradients")
     no_power = args.balance_gradients and args.balance_shares[1] == 0
+    if args.published_run and not (args.warm_start and args.var_curriculum):
+        p.error("--published-run requires --warm-start and --var-curriculum")
     if args.var_curriculum and (not no_power or args.equal_geometry or args.geometry_only
-                                or args.balance_interval != 1 or args.warm_start):
-        p.error("--var-curriculum requires fresh balanced LINK/SFT, interval 1, no other geometry mode")
+                                or args.balance_interval != 1 or (args.warm_start and not args.published_run)):
+        p.error("--var-curriculum requires balanced LINK/SFT, interval 1, no other geometry mode")
     if args.geometry_only and (not no_power or args.equal_geometry):
         p.error("--geometry-only requires balanced LINK/SFT with zero PowerOPD share and no --equal-geometry")
     if no_power:
@@ -497,6 +500,9 @@ def main():
         from grad_balance import BlockBalance
         balance = BlockBalance(model, pairs, args.balance_interval, args.balance_ema,
                                shares=args.balance_shares, start_step=start_step)
+        if args.published_run:
+            balance.restore_history(Path(args.published_run) / "metrics.jsonl")
+            log0(f"Recovered balance EMA and Var window through step {start_step}")
         log0(f"Block targets {balance.targets}, head/norm {balance.output}, "
              f"EMA={args.balance_ema}, interval={args.balance_interval}, first={start_step+1}")
     n_train = sum(p.numel() for p in params)  # DTensor: numel globalny

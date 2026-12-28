@@ -1059,8 +1059,15 @@ Sam stosunek śladów słabo uzasadnia wymuszanie większej skali.
 Cov zakończył z najniższą stratą geo_cov (0,01585) i najlepszą T2 w v0.5,
 choć wynik T2 Run15 wynosił 2,03. Najniższy fixed NLL uzyskał Spectrum.
 
-Plan jednego treningu przez `bash run_cov300.sh`. Start od Run15, ustawienia
-Cov-200, zmieniamy długość na 300 kroków. Wagi z HF nie zawierają stanu
-AdamW ani historii balansowania. Eksport wyłącznie na kroku 300 zostaje
-lokalnie do ewaluacji. Porównać ogólny wynik i T2 z Cov-200 oraz Run15.
-Sprawdzić rzeczywistą liczbę kroków z aktywnym Cov.
+#### Kontynuacja Cov-200 do kroku 400
+
+`bash run_cov400.sh` sprawdza SHA-256 lokalnych wag z `eval-v05/cov`
+względem potwierdzenia publikacji i korzysta z logów `runs/link-v05-cov-200`.
+Po ewaluacji kroku 200 wykonuje aktualizacje 201–400. Odtwarza pozycje
+promptów i replay, bazę early stop, okno 50 wartości Var oraz EMA, skale
+i wagi balansowania bloków z zapisanych norm. W kroku 201 spodziewamy się
+około 35,7% udziału Cov w budżecie LINK na podstawie średniej 0,025238.
+
+Eksport nie zawiera momentów AdamW, wag głównych FP32 ani stanu RNG.
+Optymalizator startuje od nowa z pięcioma krokami rozgrzewki do 1e-5.
+Ewaluacja co 25 kroków, jedyny zapis na kroku 400 zostaje lokalnie.
