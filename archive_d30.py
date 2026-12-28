@@ -13,6 +13,7 @@ from queue_v05 import STUDENT, retry
 
 RECIPES = {
     "user": (313, 20000, 1e-5, "user-assistant"),
+    "bias": (313, 20000, 1e-5, "assistant"),
     "sft10k": (156, 9984, 1e-5, "assistant"),
     "lr15": (313, 20000, 1.03e-4, "assistant"),
 }
@@ -48,6 +49,7 @@ def archive(folder, mode, base):
     )
     if (
         base.name != STUDENT
+        or a.get("router_bias_update_rate", 0) != (1e-3 if mode == "bias" else 0)
         or any(a.get(k) != v for k, v in expected.items())
         or a["dataset"]["limit"] != 2048
         or any(a["dataset"][k]["sha256"] != DIGEST[k] for k in ("train", "val"))
@@ -62,6 +64,20 @@ def archive(folder, mode, base):
     ):
         raise ValueError("Unexpected final evaluation")
     repo = f"RockTheBoat/poziomka-instruct-Run15-D30-{mode}"
+    routing = "Routers were frozen."
+    if mode == "bias":
+        routing = (
+            "Router weights were frozen. Expert selection biases used a "
+            "zero-mean sign update at rate 1e-3 after each batch, excluding padding."
+        )
+        if (folder / WEIGHTS).exists():
+            from safetensors import safe_open
+
+            with safe_open(folder / WEIGHTS, framework="pt", device="cpu") as f:
+                for layer in range(1, 16):
+                    bias = f.get_tensor(f"model.layers.{layer}.mlp.gate.expert_bias")
+                    if not bias.count_nonzero().item():
+                        raise ValueError(f"Zero expert bias in layer {layer}")
     card = f"""---
 language: pl
 base_model: cpral/poziomka_instruct_eksperyment_bieg15_5214
@@ -75,7 +91,7 @@ tags: [moe, sft, experimental]
 This SFT ablation starts from Run15. It uses the first {count:,} conversations
 from the D28 sample (thinking off, quality >= 50, maximum length 2048).
 Training loss roles were {roles}. AdamW used batch size 64, {step} updates,
-five warmup steps and peak LR {lr:g}. Routers were frozen.
+five warmup steps and peak LR {lr:g}. {routing}
 Assistant-only validation loss was {ev["loss"]:.5f} on 128 conversations.
 
 Review the model code before enabling `trust_remote_code`.

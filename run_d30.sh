@@ -18,11 +18,11 @@ m = json.loads((Path(sys.argv[1]) / "manifest.json").read_text())
 if m["limit"] != 2048 or any(m[k]["sha256"] != DIGEST[k] for k in ("train", "val")):
     raise ValueError("Expected the original D28 train and validation files")
 PY
-if (( $# == 0 )); then set -- user sft10k lr15; fi
+if (( $# == 0 )); then set -- user bias; fi
 for mode in "$@"; do
     case "$mode" in
-      user|sft10k|lr15) ;;
-      *) echo "Use user, sft10k, lr15 or no arguments for all three"; exit 2 ;;
+      user|bias|sft10k|lr15) ;;
+      *) echo "Use user, bias, sft10k, lr15 or no arguments for user + bias"; exit 2 ;;
     esac
 done
 mkdir -p "$ROOT/runs"
@@ -52,6 +52,7 @@ for mode in "$@"; do
     step=00313
     case "$mode" in
       user) roles=user-assistant ;;
+      bias) extra=(--router-bias-update-rate 1e-3) ;;
       sft10k) extra=(--max-steps 156); step=00156 ;;
       lr15) lr=1.03e-4 ;;
     esac

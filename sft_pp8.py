@@ -1,6 +1,7 @@
 """Full SFT recovery on eight contiguous stages, one pass over fixed conversations."""
 
 import argparse
+from contextlib import nullcontext
 import json
 import math
 import os
@@ -21,7 +22,7 @@ def ce(head, h, y):
     return F.cross_entropy(head(h).float(), y, reduction="sum")
 
 
-def batch(model, rows, device, opt, training, weight=1.0):
+def batch(model, rows, device, opt, training, weight=1.0, *, router=None):
     model.train(training)
     batches = pipeline.microbatches(rows, opt.micro_tokens, opt.micro_sequences)
     count = sum(len(r["targets"]) for r in rows)
@@ -46,9 +47,10 @@ def batch(model, rows, device, opt, training, weight=1.0):
             < torch.tensor([len(r["ids"]) for r in mb], device=device)[:, None]
         )
         inputs = dict(input_ids=ids) if x is None else dict(inputs_embeds=x)
-        h = model.model(
-            **inputs, attention_mask=mask.long(), use_cache=False
-        ).last_hidden_state
+        with router.capture(mask) if training and router is not None else nullcontext():
+            h = model.model(
+                **inputs, attention_mask=mask.long(), use_cache=False
+            ).last_hidden_state
         if not model.is_last:
             return h, None
         pos = torch.tensor(
@@ -117,6 +119,7 @@ def main():
         rolling_every=50,
     ).items():
         p.add_argument("--" + name.replace("_", "-"), type=int, default=val)
+    p.add_argument("--router-bias-update-rate", type=float, default=0.0)
     p.add_argument("--lr", type=float, default=1e-5)
     p.add_argument("--max-steps", type=int, help="Stop after this many updates in the first epoch")
     p.add_argument("--loss-roles", choices=("assistant", "user-assistant"), default="assistant")
@@ -132,6 +135,7 @@ def main():
         or (a.max_steps is not None and a.max_steps < 1)
         or a.rolling_every < 0
         or a.moe_chunk_tokens < 0
+        or not 0 <= a.router_bias_update_rate < 1
         or not 0 < a.lr < 1
     ):
         p.error("Invalid sizes or LR")
@@ -187,6 +191,14 @@ def main():
     val = share(val)
     steps = share(math.ceil(len(train) / a.global_batch_size) if not rank else None)
     model = build_model(a, device)
+    router = None
+    if a.router_bias_update_rate:
+        from moe_fast import moe_blocks
+        from sft_bias import RouterBias
+
+        router = RouterBias(
+            [block.gate for _, block in moe_blocks(model)], a.router_bias_update_rate
+        )
     pairs = pipeline.masters(model)
     params = [master for _, master in pairs]
     optimizer = torch.optim.AdamW(params, lr=a.lr, weight_decay=0, foreach=False)
@@ -215,9 +227,11 @@ def main():
         rows = share(train[hi - a.global_batch_size : hi] if not rank else None)
         lr = a.lr * min(step / a.warmup_steps, 1)
         optimizer.param_groups[0]["lr"] = lr
-        stats = batch(model, rows, device, a, True)
+        stats = batch(model, rows, device, a, True, router=router)
         norm = pipeline.clip(params, 1.0)
         optimizer.step()
+        if router is not None:
+            stats.update(router.update(stats["tokens"]))
         with torch.no_grad():
             for param, master in pairs:
                 param.copy_(master)

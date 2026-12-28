@@ -1153,13 +1153,13 @@ export HF_XET_CACHE=/media/nvme_2tb/maked/poziomka_link/hf-cache/xet
 Publikacja publiczna RockTheBoat/poziomka-instruct-Run15-SFT20k.
 Po weryfikacji rewizji i SHA-256 usuwamy lokalne wagi D28 z kroków
 313 i rolling 300. Każdy końcowy checkpoint D30 trafia do publicznego
-`RockTheBoat/poziomka-instruct-Run15-D30-{user,sft10k,lr15}`.
+`RockTheBoat/poziomka-instruct-Run15-D30-{user,bias,sft10k,lr15}`.
 Po kontroli plików i SHA-256 na HF kolejka usuwa lokalne wagi, zachowuje
 logi i published.json z adresem rewizji, po czym zaczyna kolejny trening.
-Bez argumentów kolejka uruchamia wszystkie trzy, można podać wybrane nazwy.
+Domyślnie kolejka uruchamia user i bias. Warianty sft10k i lr15 wymagają jawnego wskazania.
 Po błędzie publikacji uruchom ponownie `bash run_d30.sh`. Kolejka obsłuży istniejące eksporty bez powtarzania treningu. Od początku Run15, ta sama
 kolejność D22, maksymalnie jedna epoka, PP8, limit 2048, AdamW, rozgrzewka 5 aktualizacji,
-zamrożone routery. Wariant sft10k bierze pierwsze 9984 rozmowy D28 (156 pełnych
+zamrożone macierze routerów. Wariant sft10k bierze pierwsze 9984 rozmowy D28 (156 pełnych
 batchy). Wariant lr15 przejmuje z Run15 tylko szczytowy LR. Zachowuje
 rozgrzewkę D28 i nadzór wyłącznie na odpowiedziach asystenta.
 
@@ -1167,6 +1167,7 @@ rozgrzewkę D28 i nadzór wyłącznie na odpowiedziach asystenta.
 |---|---:|---:|---|---:|
 | D28 (kontrola) | 64 | 1e-5 | asystent | 313 |
 | user | 64 | 1e-5 | użytkownik i asystent | 313 |
+| bias | 64 | 1e-5 | asystent | 313 |
 | sft10k | 64 | 1e-5 | asystent | 156 |
 | lr15 | 64 | 1.03e-4 | asystent | 313 |
 
@@ -1174,3 +1175,16 @@ Maska user zgodna z szablonem v13 na 20 000 rozmów, dodatkowe 1 619 155
 tokenów łącznie z końcami wiadomości. CE uśredniamy po wszystkich targetach
 w batchu. Walidacja zawsze na 71 368 tokenach asystenta. Porównujemy także
 Łodygę przy tym samym samplerze co D28, osobno T1 i T2.
+
+[Wariant user](https://huggingface.co/RockTheBoat/poziomka-instruct-Run15-D30-user/tree/05d675511ebdab907de24a61b7ead4704e44b742)
+(W&B r2q4kza4) uzyskał walidacyjne CE 0,60819 wobec 0,60848 dla D28.
+Różnica 0,00029 nie przesądza o jakości rozmów.
+
+Po zakończeniu user uruchom samo `bash run_d30.sh bias`. Start z Run15,
+identyczne ustawienia jak w D28 poza aktualizacją `expert_bias` po każdym
+kroku z szybkością 1e-3. Każda warstwa odejmuje średnią od znaku różnicy
+między średnim obciążeniem a liczbą przypisań eksperta. Liczymy wszystkie
+rzeczywiste tokeny treningowe raz, pomijając padding, walidację i ponowne
+obliczenia przy backward. W&B raportuje `router_bias_rms`,
+`router_peak_over_mean` i `router_unused_per_layer`. Przed publikacją
+sprawdzamy obecność niezerowych biasów we wszystkich 15 warstwach MoE.

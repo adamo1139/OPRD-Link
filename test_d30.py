@@ -76,7 +76,19 @@ class D30(unittest.TestCase):
                 folder = run / f"step_{step:05d}"
                 folder.mkdir(parents=True)
                 weights = folder / q.WEIGHTS
-                weights.write_bytes(b"test")
+                if mode == "bias":
+                    import torch
+                    from safetensors.torch import save_file
+
+                    save_file(
+                        {
+                            f"model.layers.{i}.mlp.gate.expert_bias": torch.ones(128)
+                            for i in range(1, 16)
+                        },
+                        weights,
+                    )
+                else:
+                    weights.write_bytes(b"test")
                 digest = file_hash(weights)
                 (folder / "checkpoint_complete").touch()
                 a = dict(
@@ -89,6 +101,7 @@ class D30(unittest.TestCase):
                     lr=lr,
                     loss_roles=roles,
                     train_sequences=count,
+                    router_bias_update_rate=1e-3 if mode == "bias" else 0,
                     rolling_every=0,
                     dataset=dict(
                         limit=2048,
