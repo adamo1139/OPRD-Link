@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import download_v05 as d
+import cleanup_v05 as c
 
 
 class DownloadTest(unittest.TestCase):
@@ -60,3 +61,14 @@ class DownloadTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     d.download(root)
                 self.assertFalse((path / ".ready").exists())
+                with patch.object(c, "HfApi", api):
+                    with self.assertRaises(ValueError):
+                        c.cleanup(root)
+                    self.assertEqual(len(list(root.rglob(d.WEIGHTS))), 5)
+                    (path / d.WEIGHTS).write_bytes(b"abc")
+                    c.cleanup(root)
+                    c.cleanup(root)
+                    cov = root / "eval-v05" / "cov"
+                    self.assertEqual(list(root.rglob(d.WEIGHTS)), [cov / d.WEIGHTS])
+                    self.assertEqual(list(root.rglob(".ready")), [cov / ".ready"])
+                    self.assertEqual(len(list(root.rglob("published.json"))), 5)
