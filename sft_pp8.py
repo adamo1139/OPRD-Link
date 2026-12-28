@@ -118,6 +118,7 @@ def main():
     ).items():
         p.add_argument("--" + name.replace("_", "-"), type=int, default=val)
     p.add_argument("--lr", type=float, default=1e-5)
+    p.add_argument("--loss-roles", choices=("assistant", "user-assistant"), default="assistant")
     p.add_argument("--smoke", action="store_true")
     p.add_argument("--wandb-project", default="poziomka-oprd-link")
     a = p.parse_args()
@@ -161,6 +162,13 @@ def main():
                 : 2 * a.global_batch_size
             ]
             val = val[:8]
+        if a.loss_roles == "user-assistant":
+            from transformers import AutoTokenizer
+            from sft_roles import add_user_targets
+
+            tok = AutoTokenizer.from_pretrained(a.student, local_files_only=True)
+            a.user_targets = add_user_targets(train, tok)
+            print("Additional training targets", a.user_targets, flush=True)
         out.mkdir(parents=True, exist_ok=False)
         (out / "args.json").write_text(
             json.dumps(dict(vars(a), dataset=info), indent=2)

@@ -1139,3 +1139,33 @@ Minitron odpowiada za 98,58% targetów T2+. Filtr wieloturowości zmieniłby
 zaledwie 6 rozmów. Krótkie historie i mała różnorodność generatorów
 są cechami próbki. Ich wpływ na wynik T2 wymagałby odrębnej kontroli.
 Prace nad LINK wstrzymane po audycie. Jakość bazy pozostaje hipotezą.
+
+### D30 · Ablacje SFT na Run15
+
+Po zakończeniu serwowania D28 uruchom w katalogu repo na riggu.
+
+```bash
+PY=/media/nvme_2tb/maked/poziomka_oprd_bridge/.venv-train/bin/python
+export HF_XET_CACHE=/media/nvme_2tb/maked/poziomka_link/hf-cache/xet
+"$PY" -u archive_d28.py --publish --cleanup && bash run_d30.sh
+```
+
+Publikacja publiczna RockTheBoat/poziomka-instruct-Run15-SFT20k.
+Po weryfikacji rewizji i SHA-256 usuwamy lokalne wagi D28 z kroków
+313 i rolling 300. Warianty D30 zostają lokalnie, po jednym eksporcie końcowym.
+Bez argumentów kolejka uruchamia wszystkie trzy, można podać wybrane nazwy.
+Ponowienie pomija zapisane kompletne modele. Od początku Run15, ta sama
+kolejność D22, jedna epoka, PP8, limit 2048, AdamW, rozgrzewka 5 aktualizacji,
+zamrożone routery. Batch 32 zmienia też liczbę aktualizacji na epokę.
+
+| Nazwa | Batch | LR | Role w loss treningowym | Kroki |
+|---|---:|---:|---|---:|
+| D28 (kontrola) | 64 | 1e-5 | asystent | 313 |
+| user | 64 | 1e-5 | użytkownik i asystent | 313 |
+| bs32 | 32 | 1e-5 | asystent | 625 |
+| lr2 | 64 | 2e-5 | asystent | 313 |
+
+Maska user zgodna z szablonem v13 na 20 000 rozmów, dodatkowe 1 619 155
+tokenów łącznie z końcami wiadomości. CE uśredniamy po wszystkich targetach
+w batchu. Walidacja zawsze na 71 368 tokenach asystenta. Porównujemy także
+Łodygę przy tym samym samplerze co D28, osobno T1 i T2.
