@@ -938,7 +938,7 @@ Var-50 z D24 osiągnął 2,36 przy innym LR, więc porównanie nie izoluje
 wpływu długości treningu. Publikacja obu eksportów przez
 `python archive_d25.py --publish` pozostawia lokalne wagi na dysku.
 
-### D26 · plan testu SimOPD od Run15
+### D26 · SimOPD od Run15
 
 `bash run_simopd.sh smoke` wykonuje trzy kroki. Osobny trening
 `bash run_simopd.sh train` startuje od Run15 na 150 kroków z LR 5e-6,
@@ -950,3 +950,53 @@ dopasowuje rozkłady podobieństw kosinusowych do sparowanych reprezentacji
 w banku FIFO (2048 odpowiedzi, temperatura 0,1) przez KL od nauczyciela
 do ucznia. Wyłączamy SFT i PowerOPD. Porównanie z Var-50 obejmie więc
 również zmianę udziału SFT. Punkty odniesienia to Run15 i D24 Var-50.
+
+[D26](https://forge.coreweave.com/wandb/adamo1139-no/poziomka-simopd/runs/m02g3jre)
+zakończył się z SimLoss 0,02622, KL K1 0,86032 i 68,75% odpowiedzi uciętych
+przy limicie 256 tokenów. Łodyga wykryła 9–14 pętli na 160 tur w przebiegu.
+
+### D27 · SimOPD-150 po SFT 20k
+
+[Trening PP8](https://forge.coreweave.com/wandb/adamo1139-no/poziomka-oprd-link/runs/f34zdh7f)
+na 20 tys. rozmów Polskie Sprawy v8 (jakość 50, nothink) zakończył się
+po 313 krokach z LR 1e-5, batchem 64 i zamrożonymi routerami.
+Strata walidacyjna wyniosła 0,60907 na 128 przykładach.
+
+| Model | Łodyga | Trzy przebiegi | T1 | T2 | Polski |
+|---|---:|---|---:|---:|---:|
+| D26 | 1,19 | 1,18 / 1,40 / 1,00 | 1,25 | 1,13 | 91% |
+| D27 | 2,50 | 2,47 / 2,58 / 2,44 | 2,72 | 2,27 | 91% |
+| v03 po SFT | 2,47 | 2,52 / 2,51 / 2,39 | 2,66 | 2,28 | 94% |
+
+Różnica 0,03 jest mała względem rozrzutu. D27 zyskał względem v03 po SFT
+po 0,50 w rolach i humanistyce, tracąc 0,23 w matematyce i 0,18 w kodzie.
+Kontrola Run15 + SFT 20k pozostaje odłożona. Udział destylacji jest otwarty.
+
+### LINK v0.5 · propozycja stopniowego przejścia od Var do Cov lub Corr
+
+Hipoteza do sprawdzenia. D24 Var-50 zmniejszył błąd odchyleń standardowych
+o 31,12%, ale strata Corr wzrosła o 2,60% (ostatnie 10 wobec pierwszych 10
+kroków). W D25 stosunek śladów był bliski 1 już w okolicy kroku 200.
+Dalsza poprawa Var nie zapewniła przewagi w Łodydze.
+
+Proponujemy 100 kroków od Run15 przy LR 5e-6 i rozgrzewce 5 kroków.
+W każdym bloku utrzymujemy 50% normy gradientów dla SFT i 50% dla LINK,
+bez PowerOPD. Przez 50 kroków używamy Var jak w D24. Następnie porównujemy
+trzy kontynuacje z tego samego stanu optymalizatora, replay i generatorów.
+Jeśli eksport zawiera tylko wagi, każda gałąź wymaga identycznego restartu.
+
+| Gałąź | Kroki 51–75 | Kroki 76–100 |
+|---|---|---|
+| Kontrola | Var | Var |
+| Var → Corr | liniowo wprowadzić Corr | 25% Var, 75% Corr |
+| Var → Cov | liniowo wprowadzić Cov | 25% Var, 75% Cov |
+
+Udziały w tabeli dotyczą budżetu norm gradientów LINK. Trzeba je mierzyć
+osobno dla każdej straty przed zsumowaniem. Cov porównuje kowariancje
+podzielone przez ślad, włącznie z przekątną. Corr porównuje wycentrowane
+projekcje sparowanych tokenów przez kosinus. Obie straty są w przybliżeniu
+niewrażliwe na wspólne przeskalowanie aktywacji ucznia, stąd pozostawienie Var.
+
+Ewaluacja co 25 kroków. Porównać Łodygę dla kroku 50 i wszystkich końcowych
+modeli na tych samych promptach i ziarnach, po trzy przebiegi. Śledzić też
+fixed NLL, pętle, obie tury i stosunek śladów warstwami.
