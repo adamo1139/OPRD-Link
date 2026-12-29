@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import shutil
+import sys
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -158,7 +159,35 @@ def save_due(a, step):
     )
 
 
+def load_transformers():
+    # The shared torch site includes an incompatible optional HF kernels package.
+    # USE_HUB_KERNELS=0 still constructs LayerRepository in Transformers 5.12.1.
+    # Hide it in this worker only. FLA, Triton and torch kernels are independent.
+    sys.modules["kernels"] = None
+    sys.modules["torchaudio"] = None  # Text only, avoid loading unrelated audio binaries.
+    from transformers import AutoModelForCausalLM
+    from transformers.integrations import hub_kernels
+
+    if hub_kernels._kernels_available:
+        raise RuntimeError("Transformers imported hub kernels before Olmicro setup")
+    return AutoModelForCausalLM
+
+
 def main():
+    AutoModelForCausalLM = load_transformers()
+    if sys.argv[1:] == ["--check-imports"]:
+        from transformers import AutoConfig
+        from transformers.dynamic_module_utils import get_class_from_dynamic_module
+
+        folder = Path(os.environ["OL_ROOT"]) / "student"
+        cfg = AutoConfig.from_pretrained(
+            folder, trust_remote_code=True, local_files_only=True
+        )
+        cls = get_class_from_dynamic_module(
+            cfg.auto_map["AutoModelForCausalLM"], folder, local_files_only=True
+        )
+        print("Olmicro imports OK", cls.__name__, flush=True)
+        return
     p = argparse.ArgumentParser()
     p.add_argument("--root", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
@@ -220,8 +249,6 @@ def main():
                 print(line, file=f)
             if wb:
                 wb.log(row, step=row["step"])
-
-    from transformers import AutoModelForCausalLM
 
     def load(role):
         m = (

@@ -28,7 +28,10 @@ class Tests(unittest.TestCase):
 
         if not os.environ.get("OL_TEST_MODELS"):
             self.skipTest("Set OL_TEST_MODELS to prepared asset root")
-        from transformers import AutoConfig, AutoModelForCausalLM
+        from train import load_transformers
+
+        AutoModelForCausalLM = load_transformers()
+        from transformers import AutoConfig
 
         cfg = AutoConfig.from_pretrained(
             Path(os.environ["OL_TEST_MODELS"]) / "student", trust_remote_code=True

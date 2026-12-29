@@ -28,6 +28,7 @@ case "$mode" in
 esac
 test -s "$ROOT/test.npy" || { echo 'Run prepare first'; exit 1; }
 export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}
+if [[ "$mode" == smoke ]]; then OL_ROOT="$ROOT" "$PY" train.py --check-imports; fi
 IFS=, read -ra dev <<< "$CUDA_VISIBLE_DEVICES"
 out="$ROOT/runs/vanilla-$mode-$(date +%Y%m%d-%H%M%S)"
 echo "$out"
