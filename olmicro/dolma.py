@@ -23,9 +23,9 @@ WEIGHTS = dict(
     finemath=4100,
     dolma1_7=64.6,
 )
-NAME = "d38-dolma3"
-COUNT = 20000
-LENGTH = 128
+NAME = "d38-dolma3-200k-ctx2048"
+COUNT = 200000
+LENGTH = 2048
 
 
 def quotas():
@@ -42,7 +42,8 @@ def read_shard(path, n, tok, eos):
     import zstandard
 
     url = f"https://huggingface.co/datasets/{DATASET}/resolve/{REV}/{path}"
-    tokens = []
+    tokens = np.empty(n * LENGTH + 1, dtype=np.int32)
+    pos = 0
     with (
         urlopen(url, timeout=90) as response,
         zstandard.ZstdDecompressor().stream_reader(
@@ -54,14 +55,16 @@ def read_shard(path, n, tok, eos):
             text = json.loads(line)["text"]
             if not text or not text.strip():
                 continue
-            tokens.extend(tok.encode(text, add_special_tokens=False).ids)
-            tokens.append(eos)
-            if len(tokens) >= n * LENGTH + 1:
+            ids = tok.encode(text, add_special_tokens=False).ids
+            ids.append(eos)
+            size = min(len(ids), len(tokens) - pos)
+            tokens[pos : pos + size] = ids[:size]
+            pos += size
+            if pos == len(tokens):
                 break
-    if len(tokens) < n * LENGTH + 1:
-        raise ValueError(f"Too few tokens in {path}")
-    ids = np.asarray(tokens[: n * LENGTH + 1], dtype=np.int32)
-    return np.lib.stride_tricks.sliding_window_view(ids, LENGTH + 1)[::LENGTH].copy()
+    if pos <= LENGTH:
+        return np.empty((0, LENGTH + 1), dtype=np.int32)
+    return np.lib.stride_tricks.sliding_window_view(tokens[:pos], LENGTH + 1)[::LENGTH]
 
 
 def load(root):
@@ -75,7 +78,7 @@ def load(root):
         or digest(path) != info["sha256"]
     ):
         raise ValueError("Invalid D38 Dolma cache")
-    data = np.load(path)
+    data = np.load(path, mmap_mode="c")
     if (
         data.shape != (COUNT, LENGTH + 1)
         or data.dtype != np.int32
@@ -101,11 +104,12 @@ def prepare(root):
         raise ValueError("Unexpected Olmicro tokenizer or config")
     tok = Tokenizer.from_file(str(root / "student/tokenizer.json"))
     eos = json.loads((root / "student/config.json").read_text())["eos_token_id"]
-    jobs = []
-    for source, count in quotas().items():
-        paths = SHARDS[source]
-        q, r = divmod(count, len(paths))
-        jobs.extend((p, q + int(i < r)) for i, p in enumerate(paths))
+    tmp = path.with_suffix(".tmp.npy")
+    data = np.lib.format.open_memmap(
+        tmp, mode="w+", shape=(COUNT, LENGTH + 1), dtype=np.int32
+    )
+    used = {}
+    pos = 0
 
     def fetch(job):
         shard, n = job
@@ -119,17 +123,38 @@ def prepare(root):
                     raise
                 time.sleep(2**attempt)
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        data = np.concatenate(list(pool.map(fetch, jobs)))
-    if data.shape != (COUNT, LENGTH + 1):
-        raise ValueError("Incomplete mix")
-    tmp = path.with_suffix(".tmp.npy")
-    np.save(tmp, data)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for source, count in quotas().items():
+            paths = SHARDS[source]
+            # Reserve the last quarter as replacements for short files.
+            main = max(1, len(paths) * 3 // 4)
+            q, r = divmod(count, main)
+            jobs = [
+                (p, q + int(i < r)) for i, p in enumerate(paths[:main]) if q or i < r
+            ]
+            end = pos + count
+            for (shard, _), rows in zip(jobs, pool.map(fetch, jobs), strict=True):
+                data[pos : pos + len(rows)] = rows
+                pos += len(rows)
+                used[shard] = len(rows)
+            for shard in paths[main:]:
+                if pos == end:
+                    break
+                rows = fetch((shard, end - pos))
+                data[pos : pos + len(rows)] = rows
+                pos += len(rows)
+                used[shard] = len(rows)
+            if pos != end:
+                raise ValueError(f"Incomplete mix for {source}: short by {end - pos}")
+    data.flush()
+    del data
     tmp.replace(path)
     info = dict(
         dataset=DATASET,
         revision=REV,
         shards=SHARDS,
+        used_windows=used,
+        length=LENGTH,
         windows=quotas(),
         targets=LENGTH * COUNT,
         sha256=digest(path),

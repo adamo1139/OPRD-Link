@@ -38,7 +38,7 @@ class Tests(unittest.TestCase):
         from unittest.mock import patch
         import numpy as np
 
-        self.assertEqual(sum(dolma.quotas().values()), 20000)
+        self.assertEqual(sum(dolma.quotas().values()), 200000)
         self.assertEqual(set(dolma.SHARDS), set(dolma.quotas()))
         if not os.environ.get("OL_TEST_MODELS"):
             self.skipTest("Set OL_TEST_MODELS for tokenizer")
@@ -49,12 +49,16 @@ class Tests(unittest.TestCase):
             )
 
             def fake(path, n, tok, eos):
-                return np.full((n, 129), 1, dtype=np.int32)
+                return np.full((n, dolma.LENGTH + 1), 1, dtype=np.int32)
 
-            with patch.object(dolma, "read_shard", side_effect=fake):
+            with (
+                patch.object(dolma, "COUNT", 300),
+                patch.object(dolma, "read_shard", side_effect=fake),
+            ):
                 dolma.prepare(root)
-            data, _ = dolma.load(root)
-            self.assertEqual(data.shape, (20000, 129))
+                data, _ = dolma.load(root)
+            self.assertEqual(data.shape, (300, 2049))
+            del data
             (root / f"{dolma.NAME}.npy").write_bytes(b"corrupt")
             with self.assertRaises(ValueError):
                 dolma.load(root)
@@ -114,16 +118,18 @@ class Tests(unittest.TestCase):
                 rtol=1e-4,
             )
             target = states(m.model, ids, 8)
-        from cpt import cpt_backward
+        from cpt import cpt_backward, NextTokenLoss
         from contextlib import nullcontext
         from copy import deepcopy
 
         cpt = deepcopy(m).requires_grad_(True)
-        cpt.no_sync = nullcontext
-        expected = cpt(ids, labels=ids, use_cache=False).loss
+        objective = NextTokenLoss(cpt)
+        objective.no_sync = nullcontext
+        long_ids = torch.randint(100, (2, 2049))
+        expected = cpt(long_ids, labels=long_ids, use_cache=False).loss
         expected.backward()
         grads = [v.grad.clone() for v in cpt.parameters()]
-        actual = cpt_backward(cpt, ids, 1)
+        actual = cpt_backward(objective, long_ids, 1)
         torch.testing.assert_close(actual, expected.detach())
         torch.testing.assert_close(
             [v.grad for v in cpt.parameters()], grads, rtol=1e-4, atol=1e-5

@@ -9,6 +9,7 @@ from contextlib import nullcontext
 
 import torch
 import torch.distributed as dist
+from torch.utils.checkpoint import checkpoint
 import torch.nn.functional as F
 from torch.nn.parallel import DistributedDataParallel as DDP
 from safetensors.torch import load_model
@@ -43,19 +44,36 @@ def check_source(path):
         raise ValueError("Unexpected D37 run")
 
 
+class NextTokenLoss(torch.nn.Module):
+    def __init__(self, student):
+        super().__init__()
+        self.student = student
+
+    def chunk(self, h, y):
+        return F.cross_entropy(self.student.lm_head(h).float(), y, reduction="sum")
+
+    def forward(self, part):
+        hidden = self.student.model(
+            part[:, :-1].contiguous(), use_cache=False
+        ).last_hidden_state.flatten(0, 1)
+        labels = part[:, 1:].reshape(-1)
+        losses = [
+            checkpoint(self.chunk, h, y, use_reentrant=False, preserve_rng_state=False)
+            for h, y in zip(hidden.split(256), labels.split(256), strict=True)
+        ]
+        return torch.stack(losses).sum() / labels.numel()
+
+
 def cpt_backward(model, windows, micro):
     model.zero_grad(set_to_none=True)
     total = torch.zeros((), device=windows.device)
     for i in range(0, len(windows), micro):
         part = windows[i : i + micro]
         with model.no_sync() if i + micro < len(windows) else nullcontext():
-            logits = model(part[:, :-1].contiguous(), use_cache=False).logits
-            loss = F.cross_entropy(
-                logits.flatten(0, 1).float(), part[:, 1:].reshape(-1)
-            ) * (len(part) / len(windows))
+            loss = model(part) * (len(part) / len(windows))
             loss.backward()
             total.add_(loss.detach())
-            del logits, loss
+            del loss
     return total
 
 
@@ -63,10 +81,10 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--root", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--sequences", type=int, default=20000)
-    p.add_argument("--length", type=int, default=128)
+    p.add_argument("--sequences", type=int, default=dolma.COUNT)
+    p.add_argument("--length", type=int, default=dolma.LENGTH)
     p.add_argument("--batch", type=int, default=64)
-    p.add_argument("--micro", type=int, default=4)
+    p.add_argument("--micro", type=int, default=1)
     p.add_argument("--lr", type=float, default=1e-5)
     p.add_argument("--seed", type=int, default=221)
     p.add_argument("--eval-every", type=int, default=20)
@@ -88,7 +106,9 @@ def main():
             "Check positive settings and divisibility of batch and sequences by world size"
         )
     if a.length != dolma.LENGTH or a.sequences > dolma.COUNT:
-        p.error("D38 requires length 128 and at most 20000 sequences")
+        p.error(
+            f"D38 requires length {dolma.LENGTH} and at most {dolma.COUNT} sequences"
+        )
     mix, manifest = dolma.load(a.root)
     if a.smoke:
         a.sequences = min(a.sequences, 2 * a.batch)
@@ -181,7 +201,7 @@ def main():
         )
     )
     model = DDP(
-        student,
+        NextTokenLoss(student),
         device_ids=[local],
         broadcast_buffers=False,
         gradient_as_bucket_view=True,
@@ -189,7 +209,7 @@ def main():
     params = list(student.parameters())
     masters = [torch.nn.Parameter(x.detach().float().clone()) for x in params]
     opt = torch.optim.AdamW(masters, lr=a.lr, weight_decay=0, fused=True)
-    train = torch.from_numpy(mix).long()
+    train = torch.from_numpy(mix)
     offsets = torch.randperm(
         len(train), generator=torch.Generator().manual_seed(a.seed)
     )[: a.sequences]
@@ -197,7 +217,7 @@ def main():
     seen = 0
     for step, group in enumerate(offsets.split(a.batch), 1):
         tick = time.monotonic()
-        windows = train[group[rank::world]].cuda()
+        windows = train[group[rank::world]].to(device="cuda", dtype=torch.long)
         model.train()
         loss = cpt_backward(model, windows, a.micro)
         for x, m in zip(params, masters, strict=True):
@@ -221,6 +241,7 @@ def main():
             sequences=seen,
             targets=seen * a.length,
             step_seconds=time.monotonic() - tick,
+            eta_hours=(time.monotonic() - start) / step * (a.steps - step) / 3600,
         )
         if step in (1, 5, a.steps) or step % a.eval_every == 0:
             row.update(validate())
