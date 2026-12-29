@@ -47,8 +47,47 @@ def summarize(scores):
     )
 
 
+def embedding_swaps(models, windows):
+    # Four letters: embedding, blocks, final norm, head. Keep D34 keys intact.
+    results = {}
+    for emb, body, cases in [
+        ("T", "S", ("STT", "SSS")),
+        ("T", "D", ("DTT", "DSS")),
+        ("S", "T", ("TTT",)),
+    ]:
+        backbone = models[body].model
+        original = backbone.embed_tokens
+        try:
+            backbone.embed_tokens = models[emb].model.embed_tokens
+            for key, values in score(models, windows, cases).items():
+                results[emb + key] = values
+        finally:
+            backbone.embed_tokens = original
+    return results
+
+
+def swap_report(scores):
+    report = {}
+    for candidate, reference in [
+        ("TSTT", "STT"),
+        ("TDTT", "DTT"),
+        ("STTT", "TTT"),
+        ("TSSS", "SSS"),
+        ("TDSS", "DSS"),
+        ("TDTT", "TSTT"),
+        ("TDTT", "SSS"),
+        ("TSTT", "SSS"),
+    ]:
+        delta = scores[candidate] - scores[reference]
+        report[f"{candidate}_minus_{reference}"] = dict(
+            delta_nll=delta.mean().item(), windows_improved=int((delta < 0).sum())
+        )
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--swap-embeddings", action="store_true")
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("checkpoint", type=Path, nargs="?")
@@ -70,6 +109,13 @@ def main():
     args = json.loads((run / "args.json").read_text())
     if not args.get("normalized") or args.get("pair") != PAIR:
         parser.error("Expected normalized run with the pinned Olmicro pair")
+    if a.swap_embeddings and (
+        ckpt.name != "step_00100"
+        or args.get("steps") != 100
+        or args.get("smoke")
+        or args.get("from_d33")
+    ):
+        parser.error("D36 requires the original D33 step 100")
     for name, value in HASHES.items():
         if digest(a.root / name) != value:
             raise ValueError(f"Corrupt input {name}, rerun prepare")
@@ -97,8 +143,16 @@ def main():
     ):
         raise ValueError("D33 readout differs from student")
     windows = blocks(a.root).cuda()
-    scores = score(dict(S=student, D=d33, T=teacher), windows)
+    models = dict(S=student, D=d33, T=teacher)
+    scores = score(models, windows)
+    if a.swap_embeddings:
+        scores.update(embedding_swaps(models, windows))
     report = summarize(scores)
+    if a.swap_embeddings:
+        report["swaps"] = swap_report(scores)
+        report["key_order"] = (
+            "Optional embedding, blocks, final norm, lm_head. Three letters use the native embedding."
+        )
     report.update(
         checkpoint=str(ckpt),
         pair=PAIR,

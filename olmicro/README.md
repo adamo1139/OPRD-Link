@@ -62,3 +62,11 @@ Eksport zawiera wagi BF16. Odtwarzamy z nich kopie FP32, zaczynamy ze świeżym 
 Na ośmiu GPU batch 256 daje 32 równoległe odpowiedzi na kartę, a nauczyciel i uczeń przetwarzają je po 8 z akumulacją gradientów. Wariant mniejszy uruchamia `bash olmicro/run.sh d35 --batch 128`. Przy 256 dodatkowe 400 aktualizacji to 102400 odpowiedzi. Pozycje po EOS pomijamy w stracie. `rollout_tokens_per_second` obejmuje wszystkie generowane pozycje, a `valid_tokens_per_second` liczy ważne tokeny odpowiedzi na sekundę całego kroku bez ewaluacji i zapisu. Czasy generacji i treningu to maksima po kartach.
 
 Ewaluacja w krokach 100, 101, 105 i co 10 mierzy DSS, DTT, DST, DTS według D34 oraz kosinus ostatniej warstwy. Główna metryka pozostaje DSS z punktem odniesienia SSS sprzed D33. Co 10 kroków aktualizujemy rolling, końcowy eksport trafia do step_00500.
+
+## D36 · Podmiana embeddingów bez treningu
+
+`bash olmicro/run.sh d36` mierzy NLL na oknach D34 na jednej karcie. Domyślnie czyta D33-100 z tego samego katalogu co D35. Inny katalog eksportu można wskazać jako argument. Wynik trafia do `runs/d36-*/report.json`. Skrypt przywraca moduły po każdej próbie i nie zapisuje wag.
+
+Do trzech liter D34 dodajemy z przodu źródło embeddingów. TSTT i TDTT używają wejścia oraz wyjścia nauczyciela z blokami odpowiednio studenta 20B i D33-100. TSSS i TDSS zachowują wyjście studenta. STTT sprawdza wpływ wejścia studenta na nauczyciela. Trzyliterowe kontrole zachowują własne embeddingi.
+
+`TDTT_minus_TSTT` porównuje bloki przy identycznym wejściu i wyjściu. Ujemna różnica oznacza niższy NLL po D33. `TSTT_minus_SSS` mierzy samą podmianę u pierwotnego studenta. Planowany trening po sondzie zaczyna od kroku 0 z blokami studenta 20B, a D33-100 służy wyłącznie do porównania w sondzie.

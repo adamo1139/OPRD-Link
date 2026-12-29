@@ -28,9 +28,12 @@ case "$mode" in
     bash run.sh smoke "${common[@]}" --steps 102
     exec bash run.sh d35-train "${common[@]}";;
  d35-train) variant=d35-rms; set -- --steps 500 "$@";;
- d34)
+ d34|d36)
+    if [[ "$mode" == d36 ]]; then
+        set -- --swap-embeddings "${1:-${D33_CKPT:-$ROOT/runs/d33-rms-normalized-20261229-014317/step_00100}}"
+    fi
     export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0}
-    out="$ROOT/runs/d34-$(date +%Y%m%d-%H%M%S)"
+    out="$ROOT/runs/$mode-$(date +%Y%m%d-%H%M%S)"
     echo "$out/report.json"
     exec "$PY" -u d34.py --root "$ROOT" --out "$out" "$@";;
  d33) bash run.sh smoke --normalized && exec bash run.sh normalized "$@"; exit 1;;
@@ -39,7 +42,7 @@ case "$mode" in
  pilot) bash run.sh smoke && exec bash run.sh train "$@"; exit 1;;
  smoke) set -- --steps 2 --smoke "$@";;
  train) ;;
- *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|probe'; exit 2;;
+ *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|probe'; exit 2;;
 esac
 test -s "$ROOT/test.npy" || { echo 'Run prepare first'; exit 1; }
 export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}

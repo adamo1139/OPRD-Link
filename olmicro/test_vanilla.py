@@ -91,9 +91,35 @@ class Tests(unittest.TestCase):
         models = dict(S=m.eval(), D=deepcopy(m), T=deepcopy(m))
         with torch.no_grad():
             models["T"].model.norm.weight.mul_(2)
+            models["T"].model.embed_tokens.weight.normal_()
             models["T"].lm_head.weight.neg_()
             models["D"].model.embed_tokens.weight.neg_()
             scores = score(models, ids)
+            from d34 import embedding_swaps, swap_report
+
+            originals = {k: v.model.embed_tokens for k, v in models.items()}
+            swaps = embedding_swaps(models, ids)
+            self.assertEqual(set(swaps), {"TSTT", "TDTT", "STTT", "TSSS", "TDSS"})
+            self.assertTrue(
+                all(models[k].model.embed_tokens is v for k, v in originals.items())
+            )
+            for emb, body, norm, head in swaps:
+                hybrid = deepcopy(models[body])
+                hybrid.model.embed_tokens = models[emb].model.embed_tokens
+                hybrid.model.norm = models[norm].model.norm
+                hybrid.lm_head = models[head].lm_head
+                expected = torch.nn.functional.cross_entropy(
+                    hybrid(ids, use_cache=False).logits[:, :-1].transpose(1, 2),
+                    ids[:, 1:],
+                    reduction="none",
+                ).mean(1)
+                torch.testing.assert_close(
+                    swaps[emb + body + norm + head].float(), expected
+                )
+            self.assertAlmostEqual(
+                swap_report(scores | swaps)["TDTT_minus_TSTT"]["delta_nll"],
+                (swaps["TDTT"] - swaps["TSTT"]).mean().item(),
+            )
             for key in CASES:
                 hybrid = deepcopy(models[key[0]])
                 hybrid.model.norm = models[key[1]].model.norm
