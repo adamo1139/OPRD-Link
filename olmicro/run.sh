@@ -15,11 +15,11 @@ shift || true
 case "$mode" in
  prepare)
     if [[ ! -x "$PY" ]]; then uv venv --python "$BASE" "$V"; fi
-    uv pip install --python "$PY" --no-cache 'transformers==5.12.1' pyarrow 'numpy<2' einops ninja packaging
+    uv pip install --python "$PY" --no-cache 'transformers==5.12.1' 'pyarrow==20.0.0' 'numpy==1.26.4' einops ninja packaging
     uv pip install --python "$PY" --no-cache --no-deps 'fla-core==0.5.2' 'flash-linear-attention==0.5.2'
     site=$("$PY" -c 'import sysconfig;print(sysconfig.get_path("purelib"))')
     "$BASE" -c 'import sysconfig;print(sysconfig.get_path("purelib"))' > "$site/rigga_torch.pth"
-    "$PY" -c 'import torch, transformers, wandb; print(torch.__version__, transformers.__version__)'
+    "$PY" -c 'import torch, transformers, wandb, pyarrow.parquet, numpy; print(torch.__version__, transformers.__version__, pyarrow.__version__, numpy.__version__)'
     exec "$PY" -u prepare.py "$ROOT";;
  pilot) bash run.sh smoke && exec bash run.sh train "$@"; exit 1;;
  smoke) set -- --steps 2 --smoke "$@";;
