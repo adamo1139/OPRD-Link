@@ -170,8 +170,11 @@ def main():
     p.add_argument("--calibration", type=int, default=128)
     p.add_argument("--flex-alpha", type=float, default=0.05)
     p.add_argument("--delta-map")
+    p.add_argument("--debiased", action="store_true")
     p.add_argument("--delta-alpha", type=float, default=0.5)
     a = p.parse_args()
+    if a.debiased and not a.delta_map:
+        p.error("--debiased needs --delta-map")
     if a.delta_map and (a.flex_kd or not 0 <= a.delta_alpha < float("inf")):
         p.error("Invalid Delta CKA options")
     logit_kd = a.flex_kd or bool(a.delta_map)
@@ -231,7 +234,7 @@ def main():
         path = Path(a.delta_map).resolve(strict=True)
         a.delta_map = str(path)
         a.delta_map_sha256 = digest(path)
-        order = mapping(path, manifest["sha256"], a.seed, a.sequences)
+        order = mapping(path, manifest["sha256"], a.seed, a.sequences, a.debiased)
     if a.smoke:
         a.sequences = min(a.sequences, 2 * a.batch)
     a.steps = (a.sequences + a.batch - 1) // a.batch
@@ -347,7 +350,7 @@ def main():
         )
     )
     model = (
-        DeltaKD(student, order.cuda())
+        DeltaKD(student, order.cuda(), a.debiased)
         if a.delta_map
         else FlexKD(student)
         if a.flex_kd

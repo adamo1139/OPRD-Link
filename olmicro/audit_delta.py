@@ -7,10 +7,10 @@ from delta import trace, gram, weights, SPANS, DEPTH, TEMP
 from prepare import PAIR
 
 
-def matrices(points):
+def matrices(points, debiased=False):
     return torch.stack(
-        [gram(h) for h in points[1:]]
-        + [gram(points[b].float() - points[a].float()) for a, b in SPANS]
+        [gram(h, debiased) for h in points[1:]]
+        + [gram(points[b].float() - points[a].float(), debiased) for a, b in SPANS]
     )
 
 
@@ -65,43 +65,54 @@ def audit(a, models, mix, manifest, rank, world):
         temperature=TEMP,
     )
     maps = {}
-    null = torch.zeros(2, DEPTH, DEPTH, device=device)
+    null = torch.zeros(2, 2, DEPTH, DEPTH, device=device)
     rng = torch.Generator().manual_seed(4200 + rank)
     for split, indices in groups.items():
         size = DEPTH + len(SPANS)
-        total = torch.zeros(size, size, device=device)
+        total = torch.zeros(2, size, size, device=device)
         for s, t in batches(indices):
-            left, right = matrices(s), matrices(t)
-            total += left @ right.T
-            if split == "check":
-                n = len(s[0])
-                perm = torch.randperm(n, generator=rng).to(device)
-                shuffled = (
-                    right[: 2 * DEPTH]
-                    .view(-1, n, n)
-                    .index_select(1, perm)
-                    .index_select(2, perm)
-                )
-                null += left[: 2 * DEPTH].view(2, DEPTH, -1) @ shuffled.view(
-                    2, DEPTH, -1
-                ).transpose(1, 2)
-                del shuffled
-            del left, right
+            n = len(s[0])
+            perm = torch.randperm(n, generator=rng).to(device)
+            for u in (0, 1):
+                left, right = matrices(s, u), matrices(t, u)
+                total[u] += left @ right.T
+                if split == "check":
+                    shuffled = (
+                        right[: 2 * DEPTH]
+                        .view(-1, n, n)
+                        .index_select(1, perm)
+                        .index_select(2, perm)
+                    )
+                    null[u] += left[: 2 * DEPTH].view(2, DEPTH, -1) @ shuffled.view(
+                        2, DEPTH, -1
+                    ).transpose(1, 2)
+                    del shuffled
+                del left, right
         dist.all_reduce(total)
         total /= len(indices)
-        maps[split] = torch.stack(
-            [total[:DEPTH, :DEPTH], total[DEPTH : 2 * DEPTH, DEPTH : 2 * DEPTH]]
-        )
-        data[split] = dict(
-            ids=indices.tolist(),
-            residual=total[:DEPTH, :DEPTH].tolist(),
-            delta=total[DEPTH:, DEPTH:].tolist(),
-        )
+        data[split] = dict(ids=indices.tolist())
+        for u, key in enumerate(("", "u_")):
+            maps[key + split] = torch.stack(
+                [
+                    total[u, :DEPTH, :DEPTH],
+                    total[u, DEPTH : 2 * DEPTH, DEPTH : 2 * DEPTH],
+                ]
+            )
+            data[split][key + "residual"] = total[u, :DEPTH, :DEPTH].tolist()
+            data[split][key + "delta"] = total[u, DEPTH:, DEPTH:].tolist()
         if rank == 0:
-            print("CKA", split, "complete", flush=True)
+            print("CKA + U-CKA", split, "complete", flush=True)
     dist.all_reduce(null)
     null /= len(groups["check"])
-    data["shuffled_check"] = dict(residual=null[0].tolist(), delta=null[1].tolist())
+    data["shuffled_check"] = {
+        key: matrix.tolist()
+        for key, matrix in zip(
+            ("residual", "delta", "u_residual", "u_delta"),
+            null.flatten(0, 1),
+            strict=True,
+        )
+    }
+    data["u_weights"] = weights(maps["u_fit"][1]).tolist()
     best = maps["fit"].argmax(-1)
     w = weights(maps["fit"][1])
     data["weights"] = w.tolist()
@@ -131,9 +142,16 @@ def audit(a, models, mix, manifest, rank, world):
         selected = m[torch.arange(DEPTH), picks]
         sl = slice(n * DEPTH, (n + 1) * DEPTH)
         print(
-            f"{key} check: diagonal {m.diag().mean():.4f}, matched {selected.mean():.4f}, shuffled {null[n].cpu()[torch.arange(DEPTH), picks].mean():.4f}, same type {m[same].mean():.4f}, different {m[~same].mean():.4f}"
+            f"{key} check: diagonal {m.diag().mean():.4f}, matched {selected.mean():.4f}, shuffled {null[0, n].cpu()[torch.arange(DEPTH), picks].mean():.4f}, same type {m[same].mean():.4f}, different {m[~same].mean():.4f}"
         )
         print("teacher layer by student layer:", (picks + 1).tolist())
+        up = maps["u_fit"][n].argmax(-1)
+        uc = maps["u_check"][n]
+        idx = torch.arange(DEPTH, device=device)
+        print(
+            f"U-CKA {key} check: diagonal {uc.diag().mean():.4f}, matched {uc[idx, up].mean():.4f}, shuffled {null[1, n, idx, up].mean():.4f}, changed vs CKA {(up != best[n]).sum().item()}/15, stable fit/check {(up == uc.argmax(-1)).sum().item()}/15"
+        )
+        print("U-CKA teacher layer by student layer:", (up + 1).tolist())
         print(
             "centered cosine before/after rotation:",
             *[round(sum(aligned[k][sl]) / DEPTH, 4) for k in ("raw", "aligned")],
@@ -155,11 +173,11 @@ def audit(a, models, mix, manifest, rank, world):
         print(k, *[f"{v:.4f}" for v in row])
     print("weighted delta CKA on check:", (w * maps["check"][1]).sum(1).mean().item())
     for split in groups:
-        for key in ("residual", "delta"):
+        for key in ("residual", "delta", "u_residual", "u_delta"):
             matrix = torch.tensor(data[split][key])
             labels = (
                 [str(i + 1) for i in range(DEPTH)]
-                if key == "residual"
+                if key.endswith("residual")
                 else [f"{i}-{j}" for i, j in data["spans"]]
             )
             with (a.out / f"{split}-{key}.csv").open("w") as f:

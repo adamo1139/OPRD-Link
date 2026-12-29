@@ -87,7 +87,28 @@ class TestDelta(unittest.TestCase):
             data = json.loads(report.read_text())
             self.assertFalse(set(data["fit"]["ids"]) & set(data["check"]["ids"]))
             self.assertEqual(len(data["check"]["delta"]), 53)
-            self.assertEqual(len(list(out.glob("*.csv"))), 4)
+            self.assertEqual(len(list(out.glob("*.csv"))), 8)
+            mapping(report, "mix", 221, 4000, True)
+
+    def test_unbiased_hsic(self):
+        def hsic(x, y):
+            n = len(x)
+            k = (x @ x.T).fill_diagonal_(0)
+            other = (y @ y.T).fill_diagonal_(0)
+            return (
+                (k * other).sum()
+                + k.sum() * other.sum() / ((n - 1) * (n - 2))
+                - 2 * k.sum(0).dot(other.sum(0)) / (n - 2)
+            )
+
+        x = torch.randn(19, 5, requires_grad=True)
+        y = torch.randn(19, 6)
+        c = gram(x, True).dot(gram(y, True))
+        expected = hsic(x, y) / (hsic(x, x) * hsic(y, y)).sqrt()
+        torch.testing.assert_close(c, expected)
+        torch.testing.assert_close(
+            torch.autograd.grad(c, x)[0], torch.autograd.grad(expected, x)[0]
+        )
 
     def test_rotation(self):
         rot = torch.linalg.qr(torch.randn(5, 5)).Q

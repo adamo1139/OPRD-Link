@@ -31,16 +31,25 @@ def trace(model, ids):
     return [h.flatten(0, 1) for h in points], last.flatten(0, 1)
 
 
-def gram(x):
+def gram(x, debiased=False):
     x = x.float()
     x = x - x.mean(0)
-    k = (x @ x.T).flatten()
+    k = x @ x.T
+    if debiased:
+        n = len(x)
+        if n < 4:
+            raise ValueError("U-centering requires at least four positions")
+        k.fill_diagonal_(0)
+        r = k.sum(1) / (n - 2)
+        k = k - r[:, None] - r[None, :] + r.sum() / (n - 1)
+        k.fill_diagonal_(0)
+    k = k.flatten()
     return k / k.norm().clamp_min(1e-12)
 
 
-def delta_grams(points):
+def delta_grams(points, debiased=False):
     return torch.stack(
-        [gram(b.float() - a.float()) for a, b in zip(points, points[1:])]
+        [gram(b.float() - a.float(), debiased) for a, b in zip(points, points[1:])]
     )
 
 
@@ -48,10 +57,11 @@ def weights(cka):
     return torch.softmax(cka / TEMP, dim=-1)
 
 
-def mapping(path, sha, seed, sequences):
+def mapping(path, sha, seed, sequences, debiased=False):
     data = json.loads(path.read_text())
-    w = torch.tensor(data["weights"], dtype=torch.float32)
-    matrix = torch.tensor(data["fit"]["delta"])[:DEPTH, :DEPTH]
+    key = "u_" if debiased else ""
+    w = torch.tensor(data[key + "weights"], dtype=torch.float32)
+    matrix = torch.tensor(data["fit"][key + "delta"])[:DEPTH, :DEPTH]
     if not (
         data["pair"] == PAIR
         and data["sha256"] == sha
@@ -67,22 +77,23 @@ def mapping(path, sha, seed, sequences):
 
 
 class DeltaKD(torch.nn.Module):
-    def __init__(self, student, w):
+    def __init__(self, student, w, debiased=False):
         super().__init__()
         self.student = student
+        self.debiased = debiased
         self.register_buffer("alignment", w)
 
     def forward(self, windows, teacher):
         ids = windows[:, :-1].contiguous()
         with torch.no_grad():
             tp, t = trace(teacher, ids)
-            target = self.alignment @ delta_grams(tp)
+            target = self.alignment @ delta_grams(tp, self.debiased)
             del tp
         sp, s = trace(self.student, ids)
 
         # Recompute one student Gram at a time during backward.
         def distance(a, b, ref):
-            return 1 - gram(b.float() - a.float()).dot(ref)
+            return 1 - gram(b.float() - a.float(), self.debiased).dot(ref)
 
         loss = torch.stack(
             [
