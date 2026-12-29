@@ -1,0 +1,190 @@
+"""Paired, full-vocabulary Dolma evaluation of the two D40 launcher runs."""
+
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+
+import torch
+import torch.distributed as dist
+from safetensors.torch import load_model
+
+import dolma
+from prepare import PAIR, HASHES, digest
+from train import load_transformers
+
+RUNS = {"D40": ("200335", 0.05), "D41": ("214225", 0.0)}
+NAMES = ("teacher", "student", *RUNS)
+
+
+def heldout(size, configs, count, seed):
+    used = torch.zeros(size, dtype=torch.bool)
+    for cfg in configs:
+        n = max(cfg["sequences"], cfg["calibration"])
+        used[
+            torch.randperm(size, generator=torch.Generator().manual_seed(cfg["seed"]))[
+                :n
+            ]
+        ] = True
+    order = torch.randperm(size, generator=torch.Generator().manual_seed(seed))
+    selected = order[~used[order]][:count]
+    if count < 1 or len(selected) != count:
+        raise ValueError("Invalid held-out window count")
+    return selected, int(used.sum())
+
+
+def checkpoints(root, sha):
+    configs = []
+    paths = {}
+    for name, (stamp, alpha) in RUNS.items():
+        run = root / "runs" / f"flexkd-d40-train-20261229-{stamp}"
+        cfg = json.loads((run / "args.json").read_text())
+        folder = run / "step_00500"
+        if not (
+            cfg["pair"] == PAIR
+            and cfg["train_sha256"] == sha
+            and cfg["flex_kd"]
+            and cfg["flex_alpha"] == alpha
+            and cfg["steps"] == 500
+            and cfg["sequences"] == 4000
+            and cfg["length"] == dolma.LENGTH
+            and not cfg["smoke"]
+            and (folder / "checkpoint_complete").is_file()
+        ):
+            raise ValueError(f"Unexpected {name} run: {run}")
+        configs.append(cfg)
+        paths[name] = folder / "model.safetensors"
+    return configs, paths
+
+
+def metrics(log_t, log_s, y):
+    # All log probabilities are in nats. Sum over the entire vocabulary.
+    d = log_t - log_s
+    return torch.stack(
+        [
+            -log_s.gather(1, y[:, None]).sum(),
+            (log_t.exp() * d).sum(),
+            -(log_s.exp() * d).sum(),
+            (log_s.argmax(-1) == log_t.argmax(-1)).sum(),
+        ]
+    )
+
+
+@torch.no_grad()
+def score(models, window):
+    h = {
+        k: m.model(window[None, :-1], use_cache=False).last_hidden_state[0]
+        for k, m in models.items()
+    }
+    sums = torch.zeros(len(models), 4, dtype=torch.float64, device=window.device)
+    for i in range(0, len(window) - 1, 128):
+        y = window[1 + i : 1 + i + 128]
+
+        def logp(k):
+            return models[k].lm_head(h[k][i : i + 128]).float().log_softmax(-1)
+
+        t = logp("teacher")
+        for j, k in enumerate(models):
+            sums[j] += metrics(t, t if k == "teacher" else logp(k), y)
+    return sums / (len(window) - 1)
+
+
+def report(rows):
+    if not torch.isfinite(rows).all():
+        raise ValueError("Nonfinite evaluation")
+    result = {}
+    for i, k in enumerate(NAMES):
+        nll, fwd, rev, agree = rows[:, i].mean(0).tolist()
+        delta = rows[:, i, 0] - rows[:, 1, 0]
+        result[k] = dict(
+            nll=nll,
+            ppl=math.exp(nll),
+            forward_kl=fwd,
+            reverse_kl=rev,
+            top1=agree,
+            delta_vs_student=delta.mean().item(),
+            paired_se=delta.std().item() / math.sqrt(len(delta))
+            if len(delta) > 1
+            else None,
+        )
+    return result
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--root", type=Path, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--windows", type=int, default=512)
+    p.add_argument("--seed", type=int, default=4021)
+    a = p.parse_args()
+    rank, world, local = [
+        int(os.environ[k]) for k in ("RANK", "WORLD_SIZE", "LOCAL_RANK")
+    ]
+    torch.cuda.set_device(local)
+    dist.init_process_group("nccl", device_id=torch.device("cuda", local))
+    mix, manifest = dolma.load(a.root)
+    configs, paths = checkpoints(a.root, manifest["sha256"])
+    ids, excluded = heldout(len(mix), configs, a.windows, a.seed)
+    factory = load_transformers()
+    if rank == 0:
+        a.out.mkdir()
+        for name, sha in HASHES.items():
+            if (
+                name.startswith(("student/", "teacher/"))
+                and digest(a.root / name) != sha
+            ):
+                raise ValueError(f"Unexpected file {name}")
+        print(
+            f"Excluded {excluded} training windows. Evaluating {len(ids)} on {world} GPUs.",
+            flush=True,
+        )
+    else:
+        dist.barrier()
+    models = {}
+    for name in NAMES:
+        m = factory.from_pretrained(
+            a.root / ("teacher" if name == "teacher" else "student"),
+            local_files_only=True,
+            trust_remote_code=True,
+            dtype=torch.bfloat16,
+            attn_implementation="sdpa",
+        )
+        if name in paths:
+            load_model(m, str(paths[name]), strict=True, device="cpu")
+        models[name] = m.cuda().eval().requires_grad_(False)
+    if rank == 0:
+        dist.barrier()
+    rows = torch.zeros(len(ids), len(models), 4, dtype=torch.float64, device="cuda")
+    for i in range(rank, len(ids), world):
+        rows[i] = score(
+            models, torch.from_numpy(mix[ids[i].item()]).to("cuda", torch.long)
+        )
+    dist.all_reduce(rows)
+    if rank == 0:
+        rows = rows.cpu()
+        summary = report(rows)
+        data = dict(
+            dataset_sha256=manifest["sha256"],
+            seed=a.seed,
+            excluded=excluded,
+            targets=len(ids) * dolma.LENGTH,
+            paths={k: str(v) for k, v in paths.items()},
+            windows=ids.tolist(),
+            metrics=summary,
+            window_nll={k: rows[:, i, 0].tolist() for i, k in enumerate(NAMES)},
+        )
+        out = a.out / "report.json"
+        out.write_text(json.dumps(data, indent=2, allow_nan=False))
+        print("model        NLL       PPL     delta     SE    KL(T||M) KL(M||T)   top1")
+        for k, r in summary.items():
+            se = "n/a" if r["paired_se"] is None else f"{r['paired_se']:.5f}"
+            print(
+                f"{k:8} {r['nll']:8.5f} {r['ppl']:8.3f} {r['delta_vs_student']:+8.5f} {se:>7} {r['forward_kl']:8.5f} {r['reverse_kl']:8.5f} {r['top1']:7.2%}"
+            )
+        print(out)
+    dist.destroy_process_group()
+
+
+if __name__ == "__main__":
+    main()
