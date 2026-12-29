@@ -14,6 +14,7 @@ import torch.nn.functional as F
 from torch.nn.parallel import DistributedDataParallel as DDP
 from safetensors.torch import load_model
 import dolma
+from delta import DeltaKD, mapping
 from flexkd import FlexKD, rank_features
 from diloco import DiLoCo
 from prepare import PAIR, HASHES, digest
@@ -168,8 +169,13 @@ def main():
     p.add_argument("--flex-kd", action="store_true")
     p.add_argument("--calibration", type=int, default=128)
     p.add_argument("--flex-alpha", type=float, default=0.05)
+    p.add_argument("--delta-map")
+    p.add_argument("--delta-alpha", type=float, default=0.5)
     a = p.parse_args()
-    distilling = a.offline_rd or a.flex_kd
+    if a.delta_map and (a.flex_kd or not 0 <= a.delta_alpha < float("inf")):
+        p.error("Invalid Delta CKA options")
+    logit_kd = a.flex_kd or bool(a.delta_map)
+    distilling = a.offline_rd or logit_kd
     if a.local_steps and (
         a.local_steps < 1
         or not a.offline_rd
@@ -204,7 +210,7 @@ def main():
         p.error(
             f"D38 requires length {dolma.LENGTH} and at most {dolma.COUNT} sequences"
         )
-    if a.flex_kd:
+    if logit_kd:
         if (
             a.offline_rd
             or a.local_steps
@@ -216,11 +222,16 @@ def main():
             or not 0 <= a.flex_alpha < float("inf")
         ):
             p.error(
-                "Flex-KD needs one full microbatch/rank, whole batches, calibration divisible by world size and no other objectives"
+                "Logit KD needs one full microbatch/rank, whole batches, calibration divisible by world size and no other objectives"
             )
         if a.smoke:
             a.calibration = world
     mix, manifest = dolma.load(a.root)
+    if a.delta_map:
+        path = Path(a.delta_map).resolve(strict=True)
+        a.delta_map = str(path)
+        a.delta_map_sha256 = digest(path)
+        order = mapping(path, manifest["sha256"], a.seed, a.sequences)
     if a.smoke:
         a.sequences = min(a.sequences, 2 * a.batch)
     a.steps = (a.sequences + a.batch - 1) // a.batch
@@ -248,7 +259,9 @@ def main():
             root=str(a.root),
             out=str(a.out),
             world_size=world,
-            objective="flexkd_reverse_kl"
+            objective="delta_cka_reverse_kl"
+            if a.delta_map
+            else "flexkd_reverse_kl"
             if a.flex_kd
             else "offline_raw_mse_rd_cpt"
             if a.offline_rd
@@ -333,7 +346,13 @@ def main():
             **initial,
         )
     )
-    model = FlexKD(student) if a.flex_kd else NextTokenLoss(student)
+    model = (
+        DeltaKD(student, order.cuda())
+        if a.delta_map
+        else FlexKD(student)
+        if a.flex_kd
+        else NextTokenLoss(student)
+    )
     if not a.local_steps:
         model = DDP(
             model,
@@ -346,7 +365,7 @@ def main():
     masters = [torch.nn.Parameter(x.detach().float().clone()) for x in params]
     opt = (
         torch.optim.Adam(masters, lr=a.lr, weight_decay=1e-6, fused=True)
-        if a.flex_kd
+        if logit_kd
         else torch.optim.AdamW(masters, lr=a.lr, weight_decay=0, fused=True)
     )
     outer = (
@@ -387,20 +406,28 @@ def main():
         windows = train[group[rank::world]].to(device="cuda", dtype=torch.long)
         model.train()
         extra = {}
-        if a.flex_kd:
+        if logit_kd:
             model.zero_grad(set_to_none=True)
-            flex, kl = model(windows, teacher, order)
-            (kl + a.flex_alpha * flex).backward()
+            if a.delta_map:
+                feature, kl = model(windows, teacher)
+                alpha = a.delta_alpha
+            else:
+                feature, kl = model(windows, teacher, order)
+                alpha = a.flex_alpha
+            (kl + alpha * feature).backward()
             for x, m in zip(params, masters, strict=True):
                 m.grad = x.grad.float()
             model.zero_grad(set_to_none=True)
-            metrics = torch.stack([flex.detach(), kl.detach()])
+            metrics = torch.stack([feature.detach(), kl.detach()])
             dist.all_reduce(metrics)
-            loss = metrics[1] + a.flex_alpha * metrics[0]
-            extra.update(
-                flex_sum=metrics[0].item() / world, reverse_kl=metrics[1].item() / world
+            loss = metrics[1] + alpha * metrics[0]
+            extra["delta_loss" if a.delta_map else "flex_sum"] = (
+                metrics[0].item() / world
             )
-            del flex, kl
+            extra["reverse_kl"] = metrics[1].item() / world
+            if a.delta_map:
+                extra["delta_cka"] = 1 - extra["delta_loss"]
+            del feature, kl
         elif teacher is not None:
             rd_loss = cpt_backward(model, windows, a.micro, teacher)
             rd = snapshot_rd(params)
@@ -425,7 +452,7 @@ def main():
                 m.grad = x.grad.float()
             dist.all_reduce(loss)
         norm = torch.nn.utils.clip_grad_norm_(masters, 1.0, error_if_nonfinite=True)
-        opt.param_groups[0]["lr"] = lr = a.lr if a.flex_kd else a.lr * min(step / 5, 1)
+        opt.param_groups[0]["lr"] = lr = a.lr if logit_kd else a.lr * min(step / 5, 1)
         opt.step()
         opt.zero_grad(set_to_none=True)
         if outer:

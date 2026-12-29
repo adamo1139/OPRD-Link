@@ -23,6 +23,16 @@ case "$mode" in
     "$BASE" -c 'import sysconfig;print(sysconfig.get_path("purelib"))' > "$site/rigga_torch.pth"
     "$PY" -c 'import torch, transformers, wandb, pyarrow.parquet, numpy; print(torch.__version__, transformers.__version__, pyarrow.__version__, numpy.__version__)'
     exec "$PY" -u prepare.py "$ROOT";;
+ d42) entry=eval_dolma.py; variant=delta; set -- --audit-delta "$@";;
+ d43)
+    map=$(realpath -e "${D42_MAP:-$ROOT/runs/d42-latest.json}") || { echo 'Run d42 first'; exit 1; }
+    common=(--delta-map "$map" --lr 5e-6 --batch 8 --micro 1 --sequences 4000 --eval-every 20 --rolling-every 50 "$@")
+    bash run.sh d43-smoke "${common[@]}"
+    exec bash run.sh d43-train "${common[@]}";;
+ d43-smoke|d43-train)
+    entry=cpt.py
+    variant=delta
+    if [[ "$mode" == d43-smoke ]]; then set -- --smoke "$@"; fi;;
  dolma-eval) entry=eval_dolma.py; variant=heldout;;
  d40)
     common=(--flex-kd --lr 5e-6 --batch 8 --micro 1 --sequences 4000 --eval-every 20 --rolling-every 50 "$@")
@@ -99,7 +109,7 @@ PYBENCH
  pilot) bash run.sh smoke && exec bash run.sh train "$@"; exit 1;;
  smoke) set -- --steps 2 --smoke "$@";;
  train) ;;
- *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|d37|d38|d39|d40|dolma-eval|diloco|bench-diloco|probe'; exit 2;;
+ *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|d37|d38|d39|d40|d42|d43|dolma-eval|diloco|bench-diloco|probe'; exit 2;;
 esac
 test -s "$ROOT/test.npy" || { echo 'Run prepare first'; exit 1; }
 export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}
@@ -109,3 +119,7 @@ out="$ROOT/runs/$variant-$mode-$(date +%Y%m%d-%H%M%S)"
 if [[ "$mode" == bench-* ]]; then out=${OL_BENCH_OUT:?}; fi
 echo "$out"
 "$PY" -m torch.distributed.run --standalone --nproc-per-node="${#dev[@]}" "$entry" --root "$ROOT" --out "$out" "$@" 2>&1 | tee "$out.log"
+
+if [[ "$mode" == d43-train ]]; then
+    exec bash run.sh dolma-eval --d43 "$out"
+fi

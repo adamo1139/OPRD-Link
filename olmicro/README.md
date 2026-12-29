@@ -132,3 +132,20 @@ Trening minimalizuje reverse_kl + 0,05 × flex_sum. Reverse KL studenta względe
 `bash olmicro/run.sh dolma-eval` porównuje bazowe checkpointy 20B i 1T oraz oba step_00500 z 29 grudnia 2026 (200335 z Flex-KD i 214225 z samym reverse KL). Skrypt odtwarza losowanie z obu args.json, wyklucza sumę zbiorów indeksów treningowych i kalibracyjnych i wybiera 512 wspólnych okien z cache D38 (seed 4021, kontekst 2048). Nie sprawdza duplikatów tekstu między oknami ani obecności w oryginalnym pretrainingu. Opcja --windows zmienia liczebność próby.
 
 W runs/heldout-dolma-eval-*/report.json zapisuje indeksy, NLL każdego okna, perplexity jako exp ze średniego NLL oraz oba kierunki KL i zgodność top-1 z nauczycielem na pełnym słowniku. Delta to NLL modelu minus NLL studenta. SE jest orientacyjnym błędem standardowym sparowanych różnic po oknach, przy założeniu ich niezależności.
+
+## D42 i D43 · geometria przyrostów residual stream
+
+Z katalogu repozytorium na rigga wykonaj kolejno:
+
+```bash
+bash olmicro/run.sh d42
+bash olmicro/run.sh d43
+```
+
+D42 używa zamrożonej pary 20B i 1T. Odtwarza kolejność Dolma z D41 (seed 221). Pierwsze 96 okien służy do dopasowania, kolejne 32 do kontroli dopasowania. Wszystkie są częścią 4000 okien treningowych, poza zestawem dolma-eval. CKA liczymy osobno w każdym oknie po 2048 pozycjach, centrując cechy po tokenach. Raportujemy średnią liniową CKA z normalizowanych macierzy Grama. Kontrola shuffled losowo permutuje pozycje nauczyciela w oknie i zachowuje jego wewnętrzną geometrię. To punkt odniesienia dla obciążenia estymatora, bez korekty wag.
+
+- Residual obejmuje wyjścia 15 bloków przed końcową normą. Delta to wyjście minus wejście fragmentu sieci, z uwzględnieniem rzeczywistego wejścia pierwszego bloku. Różnice liczymy w FP32 z aktywacji BF16.
+- Macierze 15×15 i 53×53 w CSV mają ucznia w wierszach i nauczyciela w kolumnach. Zakresy 1–2 oznaczają bloki 1 i 2 włącznie. Badamy wszystkie długości 1, 2, 3 i 5. Porównanie typów bloków obejmuje przekątną. Dla każdej pojedynczej warstwy studenta wybieramy najlepszą warstwę nauczyciela na 96 oknach. Na tych samych oknach dopasowujemy ortogonalną transformację Procrustesa. Na 32 oknach mierzymy wycentrowany cosinus przed i po transformacji. JSON zawiera najpierw 15 wyników residual, potem 15 delta.
+- Po zakończeniu audytu runs/d42-latest.json wskazuje na report.json w katalogu audytu. Można wskazać inny raport przez D42_MAP. D43 używa wyłącznie CKA pojedynczych przyrostów z części fit. Wagi to softmax każdego wiersza CKA z temperaturą 0,05. Są stałe i dopuszczają współdzielenie warstwy nauczyciela. Procrustes i dłuższe fragmenty służą wyłącznie diagnostyce.
+
+D43 po dwukrokowej próbie zaczyna od czystego studenta. Cel to pełny reverse KL z D41 plus 0,5 razy średnia ważona strata 1 − CKA przyrostów. Współczynnik można zmienić przez --delta-alpha. Brak projektora i CE. Adam 5e-6, 8 GPU DDP, jedno okno na kartę, 500 kroków, 8 192 000 pozycji. WikiText po 1, 5 i co 20 kroków. Rolling co 50 i osobny końcowy eksport. Po nim automatycznie rusza porównanie na Dolma z D40 i D41, które wymaga zachowania ich step_00500. Aby ponowić samą ewaluację, użyj `bash olmicro/run.sh dolma-eval --d43 /ścieżka/do/katalogu-przebiegu`. Ujemna delta D43 względem D41 oznacza niższe NLL na tej samej próbce. Raportowanie SE pomija zmienność między treningami.

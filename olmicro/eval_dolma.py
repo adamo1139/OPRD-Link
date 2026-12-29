@@ -90,11 +90,11 @@ def score(models, window):
     return sums / (len(window) - 1)
 
 
-def report(rows):
+def report(rows, names=NAMES):
     if not torch.isfinite(rows).all():
         raise ValueError("Nonfinite evaluation")
     result = {}
-    for i, k in enumerate(NAMES):
+    for i, k in enumerate(names):
         nll, fwd, rev, agree = rows[:, i].mean(0).tolist()
         delta = rows[:, i, 0] - rows[:, 1, 0]
         result[k] = dict(
@@ -117,6 +117,8 @@ def main():
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--windows", type=int, default=512)
     p.add_argument("--seed", type=int, default=4021)
+    p.add_argument("--audit-delta", action="store_true")
+    p.add_argument("--d43", type=Path)
     a = p.parse_args()
     rank, world, local = [
         int(os.environ[k]) for k in ("RANK", "WORLD_SIZE", "LOCAL_RANK")
@@ -124,7 +126,26 @@ def main():
     torch.cuda.set_device(local)
     dist.init_process_group("nccl", device_id=torch.device("cuda", local))
     mix, manifest = dolma.load(a.root)
-    configs, paths = checkpoints(a.root, manifest["sha256"])
+    configs, paths = (
+        ([], {}) if a.audit_delta else checkpoints(a.root, manifest["sha256"])
+    )
+    if a.d43:
+        cfg = json.loads((a.d43 / "args.json").read_text())
+        folder = a.d43 / "step_00500"
+        if not (
+            cfg["objective"] == "delta_cka_reverse_kl"
+            and cfg["train_sha256"] == manifest["sha256"]
+            and cfg["pair"] == PAIR
+            and cfg["steps"] == 500
+            and (folder / "checkpoint_complete").is_file()
+            and all(
+                cfg[k] == configs[1][k]
+                for k in ("seed", "sequences", "batch", "length", "lr")
+            )
+        ):
+            raise ValueError("D43 must match D41")
+        paths["D43"] = folder / "model.safetensors"
+    names = ("teacher", "student", *paths)
     ids, excluded = heldout(len(mix), configs, a.windows, a.seed)
     factory = load_transformers()
     if rank == 0:
@@ -135,14 +156,15 @@ def main():
                 and digest(a.root / name) != sha
             ):
                 raise ValueError(f"Unexpected file {name}")
-        print(
-            f"Excluded {excluded} training windows. Evaluating {len(ids)} on {world} GPUs.",
-            flush=True,
-        )
+        if not a.audit_delta:
+            print(
+                f"Excluded {excluded} training windows. Evaluating {len(ids)} on {world} GPUs.",
+                flush=True,
+            )
     else:
         dist.barrier()
     models = {}
-    for name in NAMES:
+    for name in names:
         m = factory.from_pretrained(
             a.root / ("teacher" if name == "teacher" else "student"),
             local_files_only=True,
@@ -155,6 +177,13 @@ def main():
         models[name] = m.cuda().eval().requires_grad_(False)
     if rank == 0:
         dist.barrier()
+    if a.audit_delta:
+        from audit_delta import audit
+
+        audit(a, models, mix, manifest, rank, world)
+        dist.barrier()
+        dist.destroy_process_group()
+        return
     rows = torch.zeros(len(ids), len(models), 4, dtype=torch.float64, device="cuda")
     for i in range(rank, len(ids), world):
         rows[i] = score(
@@ -163,7 +192,18 @@ def main():
     dist.all_reduce(rows)
     if rank == 0:
         rows = rows.cpu()
-        summary = report(rows)
+        summary = report(rows, names)
+        if a.d43:
+            diff = rows[:, -1, 0] - rows[:, -2, 0]
+            summary["D43"]["delta_vs_d41"] = diff.mean().item()
+            summary["D43"]["se_vs_d41"] = (
+                diff.std().item() / len(diff) ** 0.5 if len(diff) > 1 else None
+            )
+            print(
+                "D43 minus D41 NLL, paired SE:",
+                summary["D43"]["delta_vs_d41"],
+                summary["D43"]["se_vs_d41"],
+            )
         data = dict(
             dataset_sha256=manifest["sha256"],
             seed=a.seed,
@@ -172,7 +212,7 @@ def main():
             paths={k: str(v) for k, v in paths.items()},
             windows=ids.tolist(),
             metrics=summary,
-            window_nll={k: rows[:, i, 0].tolist() for i, k in enumerate(NAMES)},
+            window_nll={k: rows[:, i, 0].tolist() for i, k in enumerate(names)},
         )
         out = a.out / "report.json"
         out.write_text(json.dumps(data, indent=2, allow_nan=False))
