@@ -134,6 +134,39 @@ class Tests(unittest.TestCase):
         torch.testing.assert_close(
             [v.grad for v in cpt.parameters()], grads, rtol=1e-4, atol=1e-5
         )
+        from cpt import snapshot_rd, mix_gradients
+        import torch.distributed as dist
+        import tempfile
+
+        teacher = deepcopy(m).eval().requires_grad_(False)
+        teacher.model.embed_tokens.weight.neg_()
+        params = list(cpt.parameters())
+        masters = [torch.nn.Parameter(x.detach().clone()) for x in params]
+        with tempfile.TemporaryDirectory() as tmp:
+            dist.init_process_group(
+                "gloo", init_method=f"file://{tmp}/rd", rank=0, world_size=1
+            )
+            try:
+                ddp = torch.nn.parallel.DistributedDataParallel(
+                    objective, find_unused_parameters=True, gradient_as_bucket_view=True
+                )
+                for _ in range(2):
+                    rd_loss = cpt_backward(ddp, ids, 1, teacher)
+                    self.assertGreater(rd_loss.item(), 0)
+                    self.assertIsNone(cpt.lm_head.weight.grad)
+                    self.assertIsNone(cpt.model.norm.weight.grad)
+                    rd = snapshot_rd(params)
+                    cpt_backward(ddp, ids, 1)
+                    metrics = mix_gradients(params, masters, rd, 0.1)
+                    self.assertAlmostEqual(metrics["grad_share_cpt"], 0.1, places=5)
+                    for x, master, g in zip(params, masters, rd, strict=True):
+                        torch.testing.assert_close(
+                            master.grad,
+                            x.grad if g is None else x.grad + metrics["rd_scale"] * g,
+                        )
+                    self.assertTrue(all(x.grad is None for x in teacher.parameters()))
+            finally:
+                dist.destroy_process_group()
         from train import geometry
 
         stats = geometry(m, m, ids)

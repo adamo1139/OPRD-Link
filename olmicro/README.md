@@ -98,3 +98,15 @@ Próbka zawiera 200 000 okien po 2048 predykcji z [Dolma 3 Mix 150B](https://hug
 Ewaluacja po 1, 5, co 20 i na końcu. Ujemne delta_vs_d37 oznacza poprawę względem źródła, ujemne delta_vs_student oznacza zejście poniżej 3,22285. Rolling co 50 i osobny końcowy step_03125 w nowym katalogu. Zysk względem samego CPT wymaga odrębnej kontroli z oryginalnego studenta.
 
 Każdy przykład zawiera 2049 tokenów do utworzenia wejścia i celu z przesunięciem o jeden. Bloki modelu przetwarzają 2048 pozycji razem, głowica i CE liczą stratę po 256 pozycji z rekalkulacją w backward. Zbiór jest mapowany z dysku. Wymaga około 1,64 GB plus 3,3 GB na dwa eksporty i zapas na logi. Nie ma limitu czasu.
+
+## Archiwizacja D38-850
+
+Po zatrzymaniu D38 uruchom z repozytorium na rigga `/media/nvme_2tb/maked/olmicro_oprd/.venv/bin/python olmicro/archive_d38.py`. Skrypt sprawdza ostatni przebieg D38 z kontekstem 2048 i publikuje wyłącznie rolling/step_00850 w publicznym repo RockTheBoat/olmicro-810m-OPRD-D38-CPT-850. Weryfikuje zdalne pliki i zachowuje lokalne wagi z potwierdzeniem hf_verified.json.
+
+## D39 · Offline RD z CPT na Dolma 3
+
+`bash olmicro/run.sh d39` uruchamia dwie próbne aktualizacje, po czym ładuje od nowa oryginalnego studenta 20B i zamrożonego nauczyciela 1000B. Używa przygotowanego przez D38 miksu 200k × 2048 w tej samej kolejności. Student zachowuje własne embeddingi, normy i głowicę. Wszystkie jego parametry są trenowane. Nauczyciel wyznacza cele podczas treningu na tych samych prefiksach z korpusu. Nie ma generowania sekwencji ani cache aktywacji nauczyciela na dysku.
+
+RD porównuje MSE po normalizacji każdego wektora aktywacji przez jego RMS na wszystkich pozycjach po każdym z 15 bloków. CPT używa CE kolejnego tokenu. Każdy krok ma osobne przebiegi RD i CE, akumulację i uśrednienie DDP. Dla gradientów całego studenta skala RD wynosi 9 × norma CE / norma RD. Następnie sumujemy gradienty, przycinamy normę do 1 i wykonujemy krok AdamW. Udział CPT 10% dotyczy sumy norm przed dodaniem gradientów. Głowicę i końcową normę aktualizuje tylko CE. Przy dwóch przebiegach ostrzeżenie find_unused_parameters podczas CE jest oczekiwane.
+
+Domyślnie LR 2e-5 po 5 krokach warmupu, batch 64, mikrobatch 1, 3125 aktualizacji. Ewaluacja po 1, 5, co 20 i na końcu. Rolling co 50 i osobny końcowy eksport. W logach śledź eval_nll, rd_mse, cpt_nll, rd_scale, rd_norm, ce_norm oraz grad_share_cpt. Skala RD się zmienia, więc łączna loss ma zmienne wagi. Ujemna delta_vs_student oznacza poprawę względem 3,22285. NLL nauczyciela wynosi 2,82884.

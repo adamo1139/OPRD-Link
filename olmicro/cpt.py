@@ -1,4 +1,4 @@
-"""D38: next-token training from the D37 time-limited final export."""
+"""D38 full CPT and D39 offline representation distillation on Dolma."""
 
 import argparse
 import json
@@ -15,7 +15,16 @@ from torch.nn.parallel import DistributedDataParallel as DDP
 from safetensors.torch import load_model
 import dolma
 from prepare import PAIR, HASHES, digest
-from train import load_transformers, blocks, evaluate, gap_closed, save_due, save_step
+from train import (
+    states,
+    vanilla,
+    load_transformers,
+    blocks,
+    evaluate,
+    gap_closed,
+    save_due,
+    save_step,
+)
 
 SOURCE = "teacher-io-d37-train-20261229-022508/step_02130"
 STUDENT = 3.222847854973457
@@ -52,7 +61,15 @@ class NextTokenLoss(torch.nn.Module):
     def chunk(self, h, y):
         return F.cross_entropy(self.student.lm_head(h).float(), y, reduction="sum")
 
-    def forward(self, part):
+    def forward(self, part, targets=None):
+        if targets is not None:
+            ids = part[:, :-1].contiguous()
+            return vanilla(
+                states(self.student.model, ids, 0),
+                targets,
+                torch.ones_like(ids, dtype=torch.bool),
+                normalized=True,
+            )
         hidden = self.student.model(
             part[:, :-1].contiguous(), use_cache=False
         ).last_hidden_state.flatten(0, 1)
@@ -64,21 +81,68 @@ class NextTokenLoss(torch.nn.Module):
         return torch.stack(losses).sum() / labels.numel()
 
 
-def cpt_backward(model, windows, micro):
+def cpt_backward(model, windows, micro, teacher=None):
     model.zero_grad(set_to_none=True)
     total = torch.zeros((), device=windows.device)
     for i in range(0, len(windows), micro):
         part = windows[i : i + micro]
         with model.no_sync() if i + micro < len(windows) else nullcontext():
-            loss = model(part) * (len(part) / len(windows))
+            targets = None
+            if teacher is not None:
+                with torch.no_grad():
+                    targets = states(teacher.model, part[:, :-1].contiguous(), 0)
+            loss = model(part, targets) * (len(part) / len(windows))
+            del targets
             loss.backward()
             total.add_(loss.detach())
             del loss
     return total
 
 
+def snapshot_rd(params):
+    # DDP has already averaged the accumulated gradients across workers.
+    return [p.grad.detach().clone() if p.grad is not None else None for p in params]
+
+
+def mix_gradients(params, masters, rd, share):
+    def norm(gs):
+        return torch.linalg.vector_norm(
+            torch.stack(
+                [
+                    torch.linalg.vector_norm(g, dtype=torch.float32)
+                    for g in gs
+                    if g is not None
+                ]
+            )
+        )
+
+    rn = norm(rd)
+    cn = norm([p.grad for p in params])
+    if not (rn.item() > 0 and cn.item() > 0):
+        raise RuntimeError("Zero or invalid gradient norm")
+    # Keep CE weight one. Its share of the sum of weighted L2 norms is share.
+    scale = (1 - share) / share * cn / rn
+    alpha = scale.item()
+    for p, m, g in zip(params, masters, rd, strict=True):
+        if p.grad is None:
+            raise RuntimeError("Missing CPT gradient")
+        m.grad = (
+            p.grad.float().clone() if p.grad.dtype == torch.float32 else p.grad.float()
+        )
+        if g is not None:
+            m.grad.add_(g, alpha=alpha)
+    return dict(
+        rd_norm=rn.item(),
+        ce_norm=cn.item(),
+        rd_scale=scale.item(),
+        grad_share_cpt=(cn / (cn + rn * scale)).item(),
+    )
+
+
 def main():
     p = argparse.ArgumentParser()
+    p.add_argument("--offline-rd", action="store_true")
+    p.add_argument("--cpt-share", type=float, default=0.1)
     p.add_argument("--root", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--sequences", type=int, default=dolma.COUNT)
@@ -101,6 +165,7 @@ def main():
         or a.sequences % world
         or a.rolling_every < 0
         or not 0 < a.lr < 1
+        or not 0 < a.cpt_share < 1
     ):
         p.error(
             "Check positive settings and divisibility of batch and sequences by world size"
@@ -113,8 +178,9 @@ def main():
     if a.smoke:
         a.sequences = min(a.sequences, 2 * a.batch)
     a.steps = (a.sequences + a.batch - 1) // a.batch
-    path = a.root / "runs" / SOURCE
-    check_source(path)
+    path = a.root / "student" if a.offline_rd else a.root / "runs" / SOURCE
+    if not a.offline_rd:
+        check_source(path)
     factory = load_transformers()
     torch.cuda.set_device(local)
     dist.init_process_group("nccl", device_id=torch.device("cuda", local))
@@ -124,8 +190,11 @@ def main():
         a.out.mkdir()
         for k, v in HASHES.items():
             if (
-                k.startswith("student/")
-                and not k.endswith(".safetensors")
+                (
+                    k.startswith("student/")
+                    or (a.offline_rd and k.startswith("teacher/"))
+                )
+                and (a.offline_rd or not k.endswith(".safetensors"))
                 and digest(a.root / k) != v
             ):
                 raise ValueError(f"Unexpected student file {k}")
@@ -136,7 +205,7 @@ def main():
             root=str(a.root),
             out=str(a.out),
             world_size=world,
-            objective="full_cpt",
+            objective="offline_rms_rd_cpt" if a.offline_rd else "full_cpt",
             dataset=manifest,
             train_sha256=manifest["sha256"],
             test_sha256=digest(a.root / "test.npy"),
@@ -168,9 +237,24 @@ def main():
         dtype=torch.bfloat16,
         attn_implementation="sdpa",
     )
+    teacher = None
+    if a.offline_rd:
+        teacher = (
+            factory.from_pretrained(
+                a.root / "teacher",
+                local_files_only=True,
+                trust_remote_code=True,
+                dtype=torch.bfloat16,
+                attn_implementation="sdpa",
+            )
+            .cuda()
+            .eval()
+            .requires_grad_(False)
+        )
+    else:
+        load_model(student, str(path / "model.safetensors"), strict=True, device="cpu")
     if rank == 0:
         dist.barrier()
-    load_model(student, str(path / "model.safetensors"), strict=True, device="cpu")
     student.cuda().requires_grad_(True)
     if (
         student.model.layers[0].linear_attn.chunk_gated_delta_rule.__name__
@@ -189,8 +273,10 @@ def main():
         )
 
     initial = validate()
-    if abs(initial["delta_vs_d37"]) > 0.001:
-        raise RuntimeError(f"D37 NLL mismatch {initial}")
+    if abs(initial["eval_nll"] - (STUDENT if a.offline_rd else D37)) > 0.001:
+        raise RuntimeError(f"Initial NLL mismatch {initial}")
+    if teacher is not None and abs(evaluate(teacher, test) - TEACHER) > 0.001:
+        raise RuntimeError("Teacher NLL mismatch")
     log(
         dict(
             step=0,
@@ -205,6 +291,7 @@ def main():
         device_ids=[local],
         broadcast_buffers=False,
         gradient_as_bucket_view=True,
+        find_unused_parameters=a.offline_rd,
     )
     params = list(student.parameters())
     masters = [torch.nn.Parameter(x.detach().float().clone()) for x in params]
@@ -219,11 +306,24 @@ def main():
         tick = time.monotonic()
         windows = train[group[rank::world]].to(device="cuda", dtype=torch.long)
         model.train()
-        loss = cpt_backward(model, windows, a.micro)
-        for x, m in zip(params, masters, strict=True):
-            if x.grad is None:
-                raise RuntimeError("Missing CPT gradient")
-            m.grad = x.grad.float()
+        extra = {}
+        if teacher is not None:
+            rd_loss = cpt_backward(model, windows, a.micro, teacher)
+            rd = snapshot_rd(params)
+            ce_loss = cpt_backward(model, windows, a.micro)
+            extra = mix_gradients(params, masters, rd, a.cpt_share)
+            del rd
+            dist.all_reduce(rd_loss)
+            dist.all_reduce(ce_loss)
+            extra.update(rd_mse=rd_loss.item() / world, cpt_nll=ce_loss.item() / world)
+            loss = ce_loss + extra["rd_scale"] * rd_loss
+        else:
+            loss = cpt_backward(model, windows, a.micro)
+            for x, m in zip(params, masters, strict=True):
+                if x.grad is None:
+                    raise RuntimeError("Missing CPT gradient")
+                m.grad = x.grad.float()
+            dist.all_reduce(loss)
         norm = torch.nn.utils.clip_grad_norm_(masters, 1.0, error_if_nonfinite=True)
         opt.param_groups[0]["lr"] = lr = a.lr * min(step / 5, 1)
         opt.step()
@@ -231,11 +331,11 @@ def main():
         with torch.no_grad():
             for x, m in zip(params, masters, strict=True):
                 x.copy_(m)
-        dist.all_reduce(loss)
         seen += len(group)
         row = dict(
             step=step,
             loss=loss.item() / world,
+            **extra,
             lr=lr,
             grad_norm=norm.item(),
             sequences=seen,
