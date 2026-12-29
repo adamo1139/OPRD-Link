@@ -14,6 +14,7 @@ import torch.nn.functional as F
 from torch.nn.parallel import DistributedDataParallel as DDP
 from safetensors.torch import load_model
 import dolma
+import eval_dolma
 from delta import DeltaKD, mapping
 from flexkd import FlexKD, rank_features
 from diloco import DiLoCo
@@ -159,6 +160,7 @@ def main():
     p.add_argument("--lr", type=float, default=1e-5)
     p.add_argument("--seed", type=int, default=221)
     p.add_argument("--eval-every", type=int, default=20)
+    p.add_argument("--dolma-windows", type=int, default=eval_dolma.EVAL_WINDOWS)
     p.add_argument("--rolling-every", type=int, default=50)
     p.add_argument("--no-wandb", action="store_true")
     p.add_argument("--smoke", action="store_true")
@@ -235,6 +237,15 @@ def main():
         a.delta_map = str(path)
         a.delta_map_sha256 = digest(path)
         order = mapping(path, manifest["sha256"], a.seed, a.sequences, a.debiased)
+    if logit_kd:
+        # Select before smoke truncation to exclude the full training split.
+        ids, _ = eval_dolma.heldout(
+            len(mix), [vars(a)], a.dolma_windows, eval_dolma.EVAL_SEED
+        )
+        if a.smoke:
+            ids = ids[:world]
+        a.dolma_eval_ids = ids.tolist()
+        a.dolma_eval_seed = eval_dolma.EVAL_SEED
     if a.smoke:
         a.sequences = min(a.sequences, 2 * a.batch)
     a.steps = (a.sequences + a.batch - 1) // a.batch
@@ -326,16 +337,30 @@ def main():
         raise RuntimeError("FLA unavailable")
     test = blocks(a.root)[rank::world].cuda()
 
-    def validate():
+    if logit_kd:
+        held = torch.from_numpy(mix[ids[rank::world].numpy()]).to("cuda", torch.long)
+
+        def dolma_values(net):
+            return eval_dolma.gather_nll(net, held, len(ids), rank, world)
+
+        reference = dolma_values(student)
+        teacher_dolma = dolma_values(teacher).mean().item()
+
+    def validate(initial_step=False):
         nll = evaluate(student, test)
-        return dict(
+        result = dict(
             eval_nll=nll,
             delta_vs_d37=nll - D37,
             delta_vs_student=nll - STUDENT,
             gap_closed_pct=gap_closed(STUDENT, TEACHER, nll),
         )
 
-    initial = validate()
+        if logit_kd:
+            current = reference if initial_step else dolma_values(student)
+            result.update(eval_dolma.dolma_metrics(current, reference, teacher_dolma))
+        return result
+
+    initial = validate(initial_step=True)
     if abs(initial["eval_nll"] - (STUDENT if distilling else D37)) > 0.001:
         raise RuntimeError(f"Initial NLL mismatch {initial}")
     if teacher is not None and abs(evaluate(teacher, test) - TEACHER) > 0.001:

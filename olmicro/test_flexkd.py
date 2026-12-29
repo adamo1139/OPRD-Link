@@ -3,6 +3,7 @@ import tempfile
 import unittest
 import torch
 from torch import nn, distributed as dist, multiprocessing as mp
+from eval_dolma import gather_nll, window_nll
 from flexkd import FlexKD, rank_features
 
 
@@ -26,6 +27,9 @@ def worker(rank, path):
         t = Tiny().requires_grad_(False)
         ids = torch.randint(13, (2, 132))
         local = ids[rank::2]
+        torch.testing.assert_close(
+            gather_nll(s, local, len(ids), rank, 2), window_nll(s, ids)
+        )
         order, scores = rank_features(t, local, 5)
         th = t.emb(ids[:, :-1]).reshape(-1, 5).requires_grad_()
         ce = nn.functional.cross_entropy(t.lm_head(th), ids[:, 1:].flatten())

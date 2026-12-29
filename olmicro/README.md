@@ -169,3 +169,15 @@ D44 repeats D43 from the original student with U-CKA and fixed alpha 10.
 Run `bash olmicro/run.sh d44` for smoke, training and paired Dolma evaluation
 against D41. Use the same D42 map as D43. Run `bash olmicro/run.sh d44-audit`
 for gradient diagnostics.
+
+### Periodic Dolma validation
+
+D40/D41 and D43/D44 log held-out Dolma at every WikiText evaluation, including
+step zero. The default 512 windows (seed 4021) match the final report for the
+standard training split. The smoke run uses up to one window per rank.
+Use `--dolma-windows 128` for a faster prefix or change `--eval-every` to
+control both datasets. The separate final report still defaults to 512 windows.
+See `dolma_nll`, `dolma_ppl`, `dolma_delta_vs_student`, `dolma_paired_se`,
+`dolma_teacher_nll` and `dolma_gap_closed_pct` in metrics.jsonl and W&B.
+The gap is reported when the teacher beats the initial student. Window IDs
+are recorded in args.json. The existing `eval_nll` remains WikiText.

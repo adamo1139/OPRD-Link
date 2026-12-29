@@ -14,6 +14,8 @@ import dolma
 from prepare import PAIR, HASHES, digest
 from train import load_transformers
 
+EVAL_SEED = 4021
+EVAL_WINDOWS = 512
 RUNS = {"D40": ("200335", 0.05), "D41": ("214225", 0.0)}
 NAMES = ("teacher", "student", *RUNS)
 
@@ -90,6 +92,50 @@ def score(models, window):
     return sums / (len(window) - 1)
 
 
+@torch.no_grad()
+def window_nll(model, windows):
+    """Same shifts, head chunks and reduction precision as score()."""
+    was_training = model.training
+    model.eval()
+    try:
+        values = torch.zeros(len(windows), dtype=torch.float64, device=windows.device)
+        for i, window in enumerate(windows):
+            h = model.model(window[None, :-1], use_cache=False).last_hidden_state[0]
+            for z, y in zip(h.split(128), window[1:].split(128), strict=True):
+                logp = model.lm_head(z).float().log_softmax(-1)
+                values[i] -= logp.gather(1, y[:, None]).sum()
+        return values / (windows.size(1) - 1)
+    finally:
+        model.train(was_training)
+
+
+def gather_nll(model, windows, count, rank, world):
+    values = torch.zeros(count, dtype=torch.float64, device=windows.device)
+    values[rank::world] = window_nll(model, windows)
+    if world > 1:
+        dist.all_reduce(values)
+    if not torch.isfinite(values).all():
+        raise FloatingPointError("Nonfinite Dolma NLL")
+    return values.cpu()
+
+
+def dolma_metrics(values, baseline, teacher_nll):
+    delta = values - baseline
+    nll = values.mean().item()
+    gap = baseline.mean().item() - teacher_nll
+    result = dict(
+        dolma_nll=nll,
+        dolma_ppl=math.exp(nll),
+        dolma_delta_vs_student=delta.mean().item(),
+        dolma_teacher_nll=teacher_nll,
+    )
+    if len(delta) > 1:
+        result["dolma_paired_se"] = delta.std().item() / math.sqrt(len(delta))
+    if gap > 0:
+        result["dolma_gap_closed_pct"] = -100 * delta.mean().item() / gap
+    return result
+
+
 def report(rows, names=NAMES):
     if not torch.isfinite(rows).all():
         raise ValueError("Nonfinite evaluation")
@@ -115,8 +161,8 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--root", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
-    p.add_argument("--windows", type=int, default=512)
-    p.add_argument("--seed", type=int, default=4021)
+    p.add_argument("--windows", type=int, default=EVAL_WINDOWS)
+    p.add_argument("--seed", type=int, default=EVAL_SEED)
     p.add_argument("--audit-delta", action="store_true")
     group = p.add_mutually_exclusive_group()
     group.add_argument("--d43", type=Path)

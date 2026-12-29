@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 import torch
 from torch import nn
-from eval_dolma import heldout, score, report, NAMES
+from eval_dolma import gather_nll, dolma_metrics, heldout, score, report, NAMES
 
 
 class EvalTest(unittest.TestCase):
@@ -25,6 +25,33 @@ class EvalTest(unittest.TestCase):
         self.assertEqual(ids.tolist(), heldout(64, configs, 32, 1)[0].tolist())
         with self.assertRaises(ValueError):
             heldout(64, configs, 64, 1)
+
+    def test_periodic(self):
+        class Model(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.emb = nn.Embedding(11, 5)
+                self.lm_head = nn.Linear(5, 11)
+
+            def model(self, x, use_cache):
+                return SimpleNamespace(last_hidden_state=self.emb(x))
+
+        teacher, student = Model().eval(), Model()
+        x = torch.randint(11, (3, 260))
+        models = dict(teacher=teacher, student=student, candidate=teacher)
+        rows = torch.stack([score(models, w) for w in x])
+        ref = gather_nll(student, x, len(x), 0, 1)
+        test = gather_nll(teacher, x, len(x), 0, 1)
+        torch.testing.assert_close(ref, rows[:, 1, 0])
+        torch.testing.assert_close(test, rows[:, 0, 0])
+        self.assertTrue(student.training)
+        self.assertFalse(teacher.training)
+        self.assertFalse(ref.requires_grad)
+        r = dolma_metrics(test, ref, test.mean().item())
+        expected = report(rows, tuple(models))["candidate"]
+        for key in ("nll", "ppl", "paired_se", "delta_vs_student"):
+            self.assertAlmostEqual(r["dolma_" + key], expected[key])
+        self.assertEqual(dolma_metrics(ref, ref, 1)["dolma_gap_closed_pct"], 0)
 
     def test_scoring(self):
         torch.manual_seed(7)
