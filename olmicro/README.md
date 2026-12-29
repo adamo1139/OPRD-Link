@@ -164,3 +164,8 @@ passes and FP32 cross-rank averaging may differ slightly from BF16 DDP.
 Share is the mean per-batch weighted geometry norm divided by the sum of
 both component norms (before clipping and Adam). Cosine measures direction
 agreement. The JSON includes per-block measurements. No weights are updated.
+
+D44 repeats D43 from the original student with U-CKA and fixed alpha 10.
+Run `bash olmicro/run.sh d44` for smoke, training and paired Dolma evaluation
+against D41. Use the same D42 map as D43. Run `bash olmicro/run.sh d44-audit`
+for gradient diagnostics.

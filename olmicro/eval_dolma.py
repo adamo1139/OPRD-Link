@@ -118,7 +118,9 @@ def main():
     p.add_argument("--windows", type=int, default=512)
     p.add_argument("--seed", type=int, default=4021)
     p.add_argument("--audit-delta", action="store_true")
-    p.add_argument("--d43", type=Path)
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--d43", type=Path)
+    group.add_argument("--d44", type=Path)
     a = p.parse_args()
     rank, world, local = [
         int(os.environ[k]) for k in ("RANK", "WORLD_SIZE", "LOCAL_RANK")
@@ -129,22 +131,25 @@ def main():
     configs, paths = (
         ([], {}) if a.audit_delta else checkpoints(a.root, manifest["sha256"])
     )
-    if a.d43:
-        cfg = json.loads((a.d43 / "args.json").read_text())
-        folder = a.d43 / "step_00500"
+    candidate = a.d44 or a.d43
+    label = "D44" if a.d44 else "D43"
+    if candidate:
+        cfg = json.loads((candidate / "args.json").read_text())
+        folder = candidate / "step_00500"
         if not (
             cfg["objective"] == "delta_cka_reverse_kl"
             and cfg["train_sha256"] == manifest["sha256"]
             and cfg["pair"] == PAIR
             and cfg["steps"] == 500
+            and (not a.d44 or (cfg["debiased"] and cfg["delta_alpha"] == 10))
             and (folder / "checkpoint_complete").is_file()
             and all(
                 cfg[k] == configs[1][k]
                 for k in ("seed", "sequences", "batch", "length", "lr")
             )
         ):
-            raise ValueError("D43 must match D41")
-        paths["D43"] = folder / "model.safetensors"
+            raise ValueError(f"{label} must match D41")
+        paths[label] = folder / "model.safetensors"
     names = ("teacher", "student", *paths)
     ids, excluded = heldout(len(mix), configs, a.windows, a.seed)
     factory = load_transformers()
@@ -193,16 +198,16 @@ def main():
     if rank == 0:
         rows = rows.cpu()
         summary = report(rows, names)
-        if a.d43:
+        if candidate:
             diff = rows[:, -1, 0] - rows[:, -2, 0]
-            summary["D43"]["delta_vs_d41"] = diff.mean().item()
-            summary["D43"]["se_vs_d41"] = (
+            summary[label]["delta_vs_d41"] = diff.mean().item()
+            summary[label]["se_vs_d41"] = (
                 diff.std().item() / len(diff) ** 0.5 if len(diff) > 1 else None
             )
             print(
-                "D43 minus D41 NLL, paired SE:",
-                summary["D43"]["delta_vs_d41"],
-                summary["D43"]["se_vs_d41"],
+                f"{label} minus D41 NLL, paired SE:",
+                summary[label]["delta_vs_d41"],
+                summary[label]["se_vs_d41"],
             )
         data = dict(
             dataset_sha256=manifest["sha256"],

@@ -85,6 +85,7 @@ def main():
     for key in ("root", "out", "run"):
         p.add_argument("--" + key, type=Path, required=key != "run")
     p.add_argument("--batches", nargs="+", type=int, default=[1, 151, 301, 451])
+    p.add_argument("--experiment", choices=("d43", "d44"), default="d43")
     a = p.parse_args()
     rank = int(os.environ["RANK"])
     run = a.run
@@ -92,7 +93,7 @@ def main():
         run = max(
             d.parents[1]
             for d in (a.root / "runs").glob(
-                "delta-d43-train-*/step_*/checkpoint_complete"
+                f"delta-{a.experiment}-train-*/step_*/checkpoint_complete"
             )
         )
     cfg = json.loads((run / "args.json").read_text())
@@ -102,7 +103,7 @@ def main():
         or cfg["batch"] != world
         or cfg["micro"] != 1
     ):
-        p.error("Use original D43 GPU count and microbatch 1")
+        p.error("Use original GPU count and microbatch 1")
     rows = [
         r
         for r in map(json.loads, (run / "metrics.jsonl").read_text().splitlines())
