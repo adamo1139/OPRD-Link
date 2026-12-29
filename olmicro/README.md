@@ -181,3 +181,34 @@ See `dolma_nll`, `dolma_ppl`, `dolma_delta_vs_student`, `dolma_paired_se`,
 `dolma_teacher_nll` and `dolma_gap_closed_pct` in metrics.jsonl and W&B.
 The gap is reported when the teacher beats the initial student. Window IDs
 are recorded in args.json. The existing `eval_nll` remains WikiText.
+
+### D45 · OPRD-Link v0.2 on Olmicro
+
+Run `bash olmicro/run.sh d45` on eight GPUs. The wrapper runs a two-update
+smoke test with 32 calibration prompts, then fits a fresh adapter and starts
+from the unmodified 20.97B-token student. The teacher is the 1001.39B-token
+snapshot. The final paired report also needs the existing D40 and D41 runs.
+
+This follows Poziomka V2-100. Each of 100 AdamW updates uses 64 Dolma
+prefixes of 128 tokens, one fresh student continuation per prefix, up to 256
+tokens through the first EOS, and LR 1e-5 with five warmup updates. All
+student parameters train. Only the teacher and calibration maps stay frozen.
+The default 512 Dolma evaluation windows are reserved before selecting
+prompts. The first 4096 training prefixes also supply independent calibration
+rollouts. Within calibration, 80% fit the transforms and 20% select transport
+plans. The launcher stores prompt indices, plans.json and components.pt.
+The 8 ranks generate in parallel. Rank zero fits the adapter using the
+original Link calibration code while other ranks wait.
+
+For each of hidden, delta, attention and FFN we fit 256D PCA, Procrustes,
+four channel permutations of width eight and a balanced 15 by 15 transport
+plan. Weight signatures and activation cross-moments inform the permutations.
+Attention includes Gated DeltaNet and full attention outputs before post-norm.
+Training uses hidden (8), attention (6), local FFN replay (25), student
+Top-16 reverse KL (1), and cosine relation MSE for embedding and output
+tables (50 each). Delta is a calibration diagnostic. FFN replay detaches
+the module input. Geometry and KL are averaged over valid response tokens
+across ranks. Both tables use 1024 shared anchors and up to 2048 active IDs.
+No U-CKA, Var or CPT loss. Evaluation runs at 0, 1, 5 and every 20 updates.
+Rolling weights at 50 and final weights at 100. D41 comparisons use the same
+held-out windows with different training data and budgets.

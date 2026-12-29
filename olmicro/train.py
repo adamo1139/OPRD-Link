@@ -77,25 +77,29 @@ class Objective(nn.Module):
 
 
 @torch.no_grad()
-def rollout(model, prefix, length):
+def rollout(model, prefix, length, *, top16=False):
     cache = None
     x = prefix
     generated = []
+    support = []
     for _ in range(length):
         out = model.model(x, use_cache=True, past_key_values=cache)
         cache = out.past_key_values
         if cache is None:
             raise RuntimeError("Missing rollout cache")
         logits = model.lm_head(out.last_hidden_state[:, -1]).float()
+        if top16:
+            support.append(logits.topk(16).indices)
         # Gumbel-max from the complete categorical distribution at T=1.
         x = (logits - torch.empty_like(logits).exponential_().log()).argmax(
             1, keepdim=True
         )
         generated.append(x)
     suffix = torch.cat(generated, dim=1)
-    return torch.cat([prefix, suffix], dim=1), response_mask(
+    result = torch.cat([prefix, suffix], dim=1), response_mask(
         suffix, model.config.eos_token_id
     )
+    return (*result, torch.stack(support, 1)) if top16 else result
 
 
 def backward_batch(objective, teacher, ids, mask, prefix, micro):

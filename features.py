@@ -81,7 +81,7 @@ def capture(model, seqs, device, extras=False, *, inputs=None, retain_states=Tru
                 # Index outside checkpointed calls to avoid changing saved tensors.
                 attn = getattr(layer, "attention", None)
                 if attn is None:
-                    attn = layer.self_attn
+                    attn = getattr(layer, "self_attn", None) or layer.linear_attn
                 add(attn.register_forward_hook(
                     lambda m, a, o, i=i: aux[i].__setitem__("attention", o[0] if isinstance(o, tuple) else o)
                 ))
@@ -90,7 +90,7 @@ def capture(model, seqs, device, extras=False, *, inputs=None, retain_states=Tru
                     with_kwargs=True,
                 ))
             if extras:
-                for key in ("attention", "self_attn", "mlp"):
+                for key in ("attention", "self_attn", "linear_attn", "mlp"):
                     module = getattr(layer, key, None)
                     if module is not None:
                         add(
@@ -118,7 +118,7 @@ def capture(model, seqs, device, extras=False, *, inputs=None, retain_states=Tru
 def feature(states, i, q, aux=None):
     if q in ("attention", "ffn"):
         layer = aux[i]
-        key = "mlp" if q == "ffn" else ("attention" if "attention" in layer else "self_attn")
+        key = "mlp" if q == "ffn" else next(k for k in ("attention", "self_attn", "linear_attn") if k in layer)
         return layer[key].float()
     if q not in SIGNALS:
         raise ValueError(f"Unknown signal {q}")

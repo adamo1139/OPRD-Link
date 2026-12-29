@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import time
+from datetime import timedelta
 from pathlib import Path
 from contextlib import nullcontext
 
@@ -171,6 +172,9 @@ def main():
     p.add_argument("--flex-kd", action="store_true")
     p.add_argument("--calibration", type=int, default=128)
     p.add_argument("--flex-alpha", type=float, default=0.05)
+    p.add_argument("--link45", action="store_true")
+    p.add_argument("--prefix", type=int, default=128)
+    p.add_argument("--response", type=int, default=256)
     p.add_argument("--delta-map")
     p.add_argument("--debiased", action="store_true")
     p.add_argument("--delta-alpha", type=float, default=0.5)
@@ -180,7 +184,17 @@ def main():
     if a.delta_map and (a.flex_kd or not 0 <= a.delta_alpha < float("inf")):
         p.error("Invalid Delta CKA options")
     logit_kd = a.flex_kd or bool(a.delta_map)
-    distilling = a.offline_rd or logit_kd
+    if a.link45 and (
+        logit_kd
+        or a.offline_rd
+        or a.prefix < 3
+        or a.prefix > a.length
+        or a.response < 1
+        or a.prefix + a.response > 2048
+        or a.calibration < 16
+    ):
+        p.error("Invalid D45 options")
+    distilling = a.offline_rd or logit_kd or a.link45
     if a.local_steps and (
         a.local_steps < 1
         or not a.offline_rd
@@ -215,7 +229,7 @@ def main():
         p.error(
             f"D38 requires length {dolma.LENGTH} and at most {dolma.COUNT} sequences"
         )
-    if logit_kd:
+    if logit_kd or a.link45:
         if (
             a.offline_rd
             or a.local_steps
@@ -229,7 +243,7 @@ def main():
             p.error(
                 "Logit KD needs one full microbatch/rank, whole batches, calibration divisible by world size and no other objectives"
             )
-        if a.smoke:
+        if a.smoke and not a.link45:
             a.calibration = world
     mix, manifest = dolma.load(a.root)
     if a.delta_map:
@@ -237,11 +251,24 @@ def main():
         a.delta_map = str(path)
         a.delta_map_sha256 = digest(path)
         order = mapping(path, manifest["sha256"], a.seed, a.sequences, a.debiased)
-    if logit_kd:
+    if logit_kd or a.link45:
         # Select before smoke truncation to exclude the full training split.
         ids, _ = eval_dolma.heldout(
-            len(mix), [vars(a)], a.dolma_windows, eval_dolma.EVAL_SEED
+            len(mix),
+            [dict(seed=221, sequences=4000, calibration=128) if a.link45 else vars(a)],
+            max(eval_dolma.EVAL_WINDOWS, a.dolma_windows)
+            if a.link45
+            else a.dolma_windows,
+            eval_dolma.EVAL_SEED,
         )
+        if a.link45:
+            import link45
+
+            if a.dolma_windows < 1:
+                p.error("Invalid Dolma window count")
+            a.link_options = link45.OPTIONS
+            reserved = ids
+            ids = ids[: a.dolma_windows]
         if a.smoke:
             ids = ids[:world]
         a.dolma_eval_ids = ids.tolist()
@@ -254,7 +281,11 @@ def main():
         check_source(path)
     factory = load_transformers()
     torch.cuda.set_device(local)
-    dist.init_process_group("nccl", device_id=torch.device("cuda", local))
+    dist.init_process_group(
+        "nccl",
+        device_id=torch.device("cuda", local),
+        timeout=timedelta(hours=1) if a.link45 else None,
+    )
     torch.manual_seed(a.seed + rank)
     wb = None
     if rank == 0:
@@ -273,7 +304,9 @@ def main():
             root=str(a.root),
             out=str(a.out),
             world_size=world,
-            objective="delta_cka_reverse_kl"
+            objective="link_v02_top16"
+            if a.link45
+            else "delta_cka_reverse_kl"
             if a.delta_map
             else "flexkd_reverse_kl"
             if a.flex_kd
@@ -337,7 +370,7 @@ def main():
         raise RuntimeError("FLA unavailable")
     test = blocks(a.root)[rank::world].cuda()
 
-    if logit_kd:
+    if logit_kd or a.link45:
         held = torch.from_numpy(mix[ids[rank::world].numpy()]).to("cuda", torch.long)
 
         def dolma_values(net):
@@ -355,7 +388,7 @@ def main():
             gap_closed_pct=gap_closed(STUDENT, TEACHER, nll),
         )
 
-        if logit_kd:
+        if logit_kd or a.link45:
             current = reference if initial_step else dolma_values(student)
             result.update(eval_dolma.dolma_metrics(current, reference, teacher_dolma))
         return result
@@ -374,8 +407,25 @@ def main():
             **initial,
         )
     )
+    train = torch.from_numpy(mix)
+    offsets = torch.randperm(
+        len(train), generator=torch.Generator().manual_seed(a.seed)
+    )
+    if a.link45:
+        offsets = link45.training_ids(
+            offsets, reserved, max(a.sequences, a.calibration)
+        )
+        if rank == 0:
+            (a.out / "prompt_ids.json").write_text(json.dumps(offsets.tolist()))
+        adapter = link45.prepare(
+            student, teacher, train[offsets[: a.calibration]], a, rank, world
+        )
+        torch.cuda.empty_cache()
+    offsets = offsets[: a.sequences]
     model = (
-        DeltaKD(student, order.cuda(), a.debiased)
+        adapter
+        if a.link45
+        else DeltaKD(student, order.cuda(), a.debiased)
         if a.delta_map
         else FlexKD(student)
         if a.flex_kd
@@ -401,10 +451,6 @@ def main():
         if a.local_steps
         else None
     )
-    train = torch.from_numpy(mix)
-    offsets = torch.randperm(
-        len(train), generator=torch.Generator().manual_seed(a.seed)
-    )[: a.sequences]
     if a.flex_kd:
         calibration = train[offsets[: a.calibration][rank::world]].to(
             device="cuda", dtype=torch.long
@@ -424,6 +470,7 @@ def main():
             )
     start = time.monotonic()
     seen = 0
+    response_total = 0
     for step, group in enumerate(offsets.split(a.batch), 1):
         if a.bench_steps and step == 3:
             torch.cuda.synchronize()
@@ -434,7 +481,24 @@ def main():
         windows = train[group[rank::world]].to(device="cuda", dtype=torch.long)
         model.train()
         extra = {}
-        if logit_kd:
+        if a.link45:
+            student.eval()
+            tokens, valid, support = link45.rollout(
+                student, windows[:, : a.prefix].contiguous(), a.response, top16=True
+            )
+            model.train()
+            model.zero_grad(set_to_none=True)
+            objective, info = model(teacher, tokens, valid, support, a.seed + step)
+            objective.backward()
+            for x, m in zip(params, masters, strict=True):
+                m.grad = x.grad.float()
+            model.zero_grad(set_to_none=True)
+            values = torch.stack([objective.detach(), *info.values()])
+            dist.all_reduce(values)
+            loss = values[0]
+            extra.update(zip(info, (values[1:] / world).tolist(), strict=True))
+            del objective, info
+        elif logit_kd:
             model.zero_grad(set_to_none=True)
             if a.delta_map:
                 feature, kl = model(windows, teacher)
@@ -498,6 +562,8 @@ def main():
             for x, m in zip(params, masters, strict=True):
                 x.copy_(m)
         seen += len(group)
+        if a.link45:
+            response_total += int(extra["response_tokens"])
         row = dict(
             step=step,
             loss=loss.item() / (1 if outer else world),
@@ -505,7 +571,7 @@ def main():
             lr=lr,
             grad_norm=norm.item(),
             sequences=seen,
-            targets=seen * a.length,
+            targets=response_total if a.link45 else seen * a.length,
             step_seconds=time.monotonic() - tick,
             eta_hours=(time.monotonic() - start) / step * (a.steps - step) / 3600,
         )

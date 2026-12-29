@@ -167,6 +167,7 @@ def main():
     group = p.add_mutually_exclusive_group()
     group.add_argument("--d43", type=Path)
     group.add_argument("--d44", type=Path)
+    group.add_argument("--d45", type=Path)
     a = p.parse_args()
     rank, world, local = [
         int(os.environ[k]) for k in ("RANK", "WORLD_SIZE", "LOCAL_RANK")
@@ -179,7 +180,25 @@ def main():
     )
     candidate = a.d44 or a.d43
     label = "D44" if a.d44 else "D43"
-    if candidate:
+    if a.d45:
+        candidate = a.d45
+        label = "D45"
+        cfg = json.loads((candidate / "args.json").read_text())
+        folder = candidate / f"step_{cfg['steps']:05d}"
+        prompts = json.loads((candidate / "prompt_ids.json").read_text())
+        check_ids, _ = heldout(len(mix), configs, a.windows, a.seed)
+        if not (
+            cfg["objective"] == "link_v02_top16"
+            and cfg["train_sha256"] == manifest["sha256"]
+            and cfg["pair"] == PAIR
+            and not cfg["smoke"]
+            and (folder / "checkpoint_complete").is_file()
+            and len(prompts) == cfg["sequences"]
+            and set(prompts).isdisjoint(check_ids.tolist())
+        ):
+            raise ValueError("Invalid D45 checkpoint or Dolma overlap")
+        paths[label] = folder / "model.safetensors"
+    elif candidate:
         cfg = json.loads((candidate / "args.json").read_text())
         folder = candidate / "step_00500"
         if not (
