@@ -151,3 +151,16 @@ D42 używa zamrożonej pary 20B i 1T. Odtwarza kolejność Dolma z D41 (seed 221
 D43 po dwukrokowej próbie zaczyna od czystego studenta. Cel to pełny reverse KL z D41 plus 0,5 razy średnia ważona strata 1 − CKA przyrostów. Współczynnik można zmienić przez --delta-alpha. Brak projektora i CE. Adam 5e-6, 8 GPU DDP, jedno okno na kartę, 500 kroków, 8 192 000 pozycji. WikiText po 1, 5 i co 20 kroków. Rolling co 50 i osobny końcowy eksport. Po nim automatycznie rusza porównanie na Dolma z D40 i D41, które wymaga zachowania ich step_00500. Aby ponowić samą ewaluację, użyj `bash olmicro/run.sh dolma-eval --d43 /ścieżka/do/katalogu-przebiegu`. Ujemna delta D43 względem D41 oznacza niższe NLL na tej samej próbce. Raportowanie SE pomija zmienność między treningami.
 
 D42 porównuje także U-CKA, czyli normalizację estymatorów HSIC z U-centrowaniem i wyzerowaną przekątną. Korekta nie gwarantuje nieobciążoności ilorazu ani niezależności tokenów. Pliki u_residual i u_delta zawierają pełne macierze. W logach changed vs CKA liczy zmiany najlepszego dopasowania po korekcie, a stable fit/check liczy powtórzone wybory na innych oknach. `bash olmicro/run.sh d43 --debiased` używa U-CKA zarówno w wagach jak i w stracie. Wymaga raportu z obu metod. Bez flagi D43 używa standardowego liniowego CKA.
+
+### D43 gradient audit
+
+Run `bash olmicro/run.sh d43-audit` on the training host with the original
+GPU count. By default this reads the latest completed D43 run. Pass
+`--run /absolute/path/to/run` or `--batches 1 151 301 451` to override.
+The table summarizes actual training logs. The probes recompute gradients
+on the same batches for the original student and each surviving snapshot.
+Only batch s+1 replays the update following snapshot s. Separate backward
+passes and FP32 cross-rank averaging may differ slightly from BF16 DDP.
+Share is the mean per-batch weighted geometry norm divided by the sum of
+both component norms (before clipping and Adam). Cosine measures direction
+agreement. The JSON includes per-block measurements. No weights are updated.
