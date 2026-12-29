@@ -9,6 +9,36 @@ import archive100 as mod
 
 
 class ArchiveTest(unittest.TestCase):
+    def test_select_d38(self):
+        import archive_d38 as d
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run = root / "runs/cpt-d38-train-20261229-150000"
+            folder = run / "rolling/step_00850"
+            folder.mkdir(parents=True)
+            (folder / mod.WEIGHT).touch()
+            (run / "args.json").write_text(
+                json.dumps(
+                    dict(
+                        pair=mod.PAIR,
+                        length=2048,
+                        objective="full_cpt",
+                        lr=1e-5,
+                        batch=64,
+                        dataset=dict(dataset=d.DATASET, revision=d.REV),
+                        source="/runs/teacher-io-d37-train-20261229-022508/step_02130",
+                    )
+                )
+            )
+            (run / "metrics.jsonl").write_text(
+                json.dumps(dict(step=850, targets=111411200))
+            )
+            with self.assertRaises(ValueError):
+                d.select(root)
+            (folder / "checkpoint_complete").touch()
+            self.assertEqual(d.select(root), folder)
+
     def test_verify_before_delete(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(mod, "HASHES", {}):
             root = Path(tmp)

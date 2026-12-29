@@ -83,6 +83,13 @@ frozen. Batch {cfg["batch"]}, peak LR {cfg["lr"]:g}, 100 AdamW updates.
 Review the custom model code before enabling `trust_remote_code`.
 [Training code](https://github.com/adamo1139/OPRD-Link/tree/main/olmicro)
 """
+    return publish_export(api, folder, repo, card, f"Archive {label} step 100")
+
+
+def publish_export(api, folder, repo, card, message):
+    weight = folder / WEIGHT
+    marker = folder / "checkpoint_complete"
+    receipt = folder / "hf_verified.json"
     files = {"README.md": card.encode(), WEIGHT: weight}
     for path, sha in HASHES.items():
         if path.startswith("student/") and Path(path).name != WEIGHT:
@@ -96,6 +103,8 @@ Review the custom model code before enabling `trust_remote_code`.
             raise ValueError("Receipt mismatch")
         sha = saved["sha256"]
         revision = saved["revision"]
+        if weight.exists() and digest(weight) != sha:
+            raise ValueError("Local weights differ from receipt")
     else:
         if not marker.is_file() or not weight.is_file() or weight.stat().st_size == 0:
             raise ValueError(f"Incomplete export {folder}")
@@ -114,7 +123,7 @@ Review the custom model code before enabling `trust_remote_code`.
                 repo_id=repo,
                 operations=ops,
                 parent_commit=existing.sha,
-                commit_message=f"Archive {label} step 100",
+                commit_message=message,
             ).oid
     info = api.model_info(repo, revision=revision, files_metadata=True)
     verify(info, files, sha)
