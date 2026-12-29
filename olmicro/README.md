@@ -70,3 +70,13 @@ Ewaluacja w krokach 100, 101, 105 i co 10 mierzy DSS, DTT, DST, DTS według D34 
 Do trzech liter D34 dodajemy z przodu źródło embeddingów. TSTT i TDTT używają wejścia oraz wyjścia nauczyciela z blokami odpowiednio studenta 20B i D33-100. TSSS i TDSS zachowują wyjście studenta. STTT sprawdza wpływ wejścia studenta na nauczyciela. Trzyliterowe kontrole zachowują własne embeddingi.
 
 `TDTT_minus_TSTT` porównuje bloki przy identycznym wejściu i wyjściu. Ujemna różnica oznacza niższy NLL po D33. `TSTT_minus_SSS` mierzy samą podmianę u pierwotnego studenta. Planowany trening po sondzie zaczyna od kroku 0 z blokami studenta 20B, a D33-100 służy wyłącznie do porównania w sondzie.
+
+## Archiwizacja pilotów po D36
+
+Na rigga ze standardowym logowaniem HF uruchom z katalogu repozytorium
+
+```bash
+/media/nvme_2tb/maked/olmicro_oprd/.venv/bin/python olmicro/archive100.py --publish-and-clean
+```
+
+Skrypt publikuje dwa publiczne modele RockTheBoat z D32 i D33. Po sprawdzeniu obu rewizji i lokalnych SHA-256 usuwa wagi oraz znaczniki kompletności tylko z obu step_00100. Zachowuje hf_verified.json, logi i rolling/step_00090. Ponowne uruchomienie D35 lub sond na D33 wymaga wtedy odtworzenia wag D33 i znacznika.
