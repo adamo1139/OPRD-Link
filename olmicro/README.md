@@ -9,9 +9,13 @@ bash olmicro/run.sh prepare
 bash olmicro/run.sh pilot
 ```
 
-Przygotowanie pobiera około 3,3 GB plików, weryfikuje SHA-256, tokenizuje WikiText-2 raw i tworzy osobny venv nad PyTorchem rigga. Wymaga uv i curl. OL_ROOT domyślnie wskazuje /media/nvme_2tb/maked/olmicro_oprd. Dodatkowo potrzeba miejsca na biblioteki, cache kompilacji i 1,62 GB na eksport. Launcher korzysta z 8 GPU, DDP, BF16 i FLA. Każda karta obsługuje 8 niezależnych prefiksów. Pierwsze uruchomienie kompiluje Triton.
+Przygotowanie pobiera około 3,3 GB plików, weryfikuje SHA-256, tokenizuje WikiText-2 raw i tworzy osobny venv nad PyTorchem rigga. Wymaga uv i curl. OL_ROOT domyślnie wskazuje /media/nvme_2tb/maked/olmicro_oprd. Dodatkowo potrzeba miejsca na biblioteki, cache kompilacji i około 3,3 GB na dwa eksporty. Launcher korzysta z 8 GPU, DDP, BF16 i FLA. Każda karta obsługuje 8 niezależnych prefiksów. Pierwsze uruchomienie kompiluje Triton.
 
-Pilot uruchamia smoke (2 aktualizacje, kontrola cache i zmian wag, 16 okien ewaluacji), a po sukcesie train od oryginalnego studenta. Można je uruchomić oddzielnie. Argumenty pilota dotyczą pełnego treningu. W&B zapisuje przebieg w olmicro-oprd, można wyłączyć przez --no-wandb. Po ostatnim kroku train zapisuje model HF w runs/.../step_00100. Brak uploadu, kasowania i zapisu optymalizatora.
+Pilot uruchamia smoke (2 aktualizacje, kontrola cache i zmian wag, 16 okien ewaluacji), a po sukcesie train od oryginalnego studenta. Można je uruchomić oddzielnie. Argumenty pilota dotyczą pełnego treningu. W&B zapisuje przebieg w olmicro-oprd, można wyłączyć przez --no-wandb. Po ostatnim kroku train zapisuje model HF w runs/.../step_00100. Smoke nie tworzy checkpointów.
+
+## Zapis rotacyjny
+
+Domyślnie co 10 kroków przed końcem treningu powstaje eksport HF w `rolling/step_XXXXX`. Po ukończeniu zapisu rank 0 atomowo przełącza symlink `rolling/latest` i usuwa poprzedni eksport rotacyjny. Po 100 krokach pozostają `rolling/step_00090` i osobny `step_00100`. Parametr `--rolling-every 5` zmienia interwał, a `--rolling-every 0` zostawia tylko eksport końcowy. Eksport obejmuje wagi, konfigurację, kod i tokenizer. Nie ma uploadu ani stanu optymalizatora do dokładnego wznowienia treningu.
 
 ## Protokół pilota
 

@@ -120,15 +120,42 @@ def export(student, source, dest):
 
     tmp = dest.with_suffix(".partial")
     tmp.mkdir()
-    for name in HASHES:
-        if name.startswith("student/") and not name.endswith(".safetensors"):
-            shutil.copyfile(source / Path(name).name, tmp / Path(name).name)
-    save_file(
-        {k: v.detach().cpu().contiguous() for k, v in student.state_dict().items()},
-        str(tmp / "model.safetensors"),
-        metadata={"format": "pt"},
+    try:
+        for name in HASHES:
+            if name.startswith("student/") and not name.endswith(".safetensors"):
+                shutil.copyfile(source / Path(name).name, tmp / Path(name).name)
+        save_file(
+            {k: v.detach().cpu().contiguous() for k, v in student.state_dict().items()},
+            str(tmp / "model.safetensors"),
+            metadata={"format": "pt"},
+        )
+        (tmp / "checkpoint_complete").touch()
+        tmp.rename(dest)
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+
+
+def save_step(student, a, step):
+    final = step == a.steps
+    root = a.out if final else a.out / "rolling"
+    root.mkdir(exist_ok=True)
+    dest = root / f"step_{step:05d}"
+    export(student, a.root / "student", dest)
+    if not final:
+        pointer = root / ".latest.tmp"
+        pointer.symlink_to(dest.name, target_is_directory=True)
+        os.replace(pointer, root / "latest")
+        previous = root / f"step_{step - a.rolling_every:05d}"
+        if (previous / "checkpoint_complete").is_file():
+            shutil.rmtree(previous)
+    print("Saved", dest, flush=True)
+
+
+def save_due(a, step):
+    return not a.smoke and (
+        step == a.steps or (a.rolling_every > 0 and step % a.rolling_every == 0)
     )
-    tmp.rename(dest)
 
 
 def main():
@@ -142,6 +169,12 @@ def main():
     p.add_argument("--lr", type=float, default=1e-5)
     p.add_argument("--warmup", type=int, default=5)
     p.add_argument("--eval-every", type=int, default=10)
+    p.add_argument(
+        "--rolling-every",
+        type=int,
+        default=10,
+        help="HF export interval, 0 disables rolling saves",
+    )
     p.add_argument("--seed", type=int, default=221)
     p.add_argument("--smoke", action="store_true")
     p.add_argument("--no-wandb", action="store_true")
@@ -152,6 +185,7 @@ def main():
     if (
         a.batch % world
         or min(a.steps, a.batch, a.response, a.warmup, a.eval_every) < 1
+        or a.rolling_every < 0
         or a.prefix < 3
         or a.prefix + a.response > 8192
         or not 0 < a.lr < 1
@@ -315,11 +349,18 @@ def main():
         row["elapsed_seconds"] = time.monotonic() - start
         row["peak_gib"] = torch.cuda.max_memory_allocated() / 2**30
         log(row)
-    if rank == 0:
-        if not a.smoke:
-            export(student, a.root / "student", a.out / f"step_{a.steps:05d}")
-        if wb:
-            wb.finish()
+        if save_due(a, step):
+            error = [None]
+            if rank == 0:
+                try:
+                    save_step(student, a, step)
+                except Exception as exc:
+                    error[0] = repr(exc)
+            dist.broadcast_object_list(error, src=0)
+            if error[0] is not None:
+                raise RuntimeError(f"Checkpoint failed at step {step}: {error[0]}")
+    if wb:
+        wb.finish()
     dist.barrier()
     dist.destroy_process_group()
 

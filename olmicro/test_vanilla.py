@@ -72,3 +72,45 @@ class Tests(unittest.TestCase):
             else:
                 self.assertIsNotNone(p.grad, name)
                 self.assertTrue(torch.isfinite(p.grad).all(), name)
+
+    def test_rolling(self):
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from pathlib import Path
+        from unittest.mock import patch
+        from train import HASHES, save_due, save_step
+        from safetensors.torch import load_file
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in HASHES:
+                if name.startswith("student/") and not name.endswith(".safetensors"):
+                    (root / name).parent.mkdir(exist_ok=True)
+                    (root / name).touch()
+            a = SimpleNamespace(
+                root=root, out=root, steps=30, rolling_every=10, smoke=False
+            )
+            m = torch.nn.Linear(2, 2)
+            self.assertEqual([i for i in range(1, 31) if save_due(a, i)], [10, 20, 30])
+            save_step(m, a, 10)
+            latest = root / "rolling/latest"
+            with patch("safetensors.torch.save_file", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    save_step(m, a, 20)
+            self.assertEqual(latest.resolve(strict=True).name, "step_00010")
+            self.assertTrue((latest / "checkpoint_complete").exists())
+            with torch.no_grad():
+                m.weight.add_(1)
+            save_step(m, a, 20)
+            save_step(m, a, 30)
+            self.assertFalse((root / "rolling/step_00010").exists())
+            self.assertEqual(latest.resolve(strict=True).name, "step_00020")
+            for folder in (latest, root / "step_00030"):
+                torch.testing.assert_close(
+                    load_file(folder / "model.safetensors")["weight"], m.weight
+                )
+            a.rolling_every = 0
+            self.assertFalse(save_due(a, 10))
+            self.assertTrue(save_due(a, 30))
+            a.smoke = True
+            self.assertFalse(save_due(a, 30))
