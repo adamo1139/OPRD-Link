@@ -22,6 +22,12 @@ case "$mode" in
     "$BASE" -c 'import sysconfig;print(sysconfig.get_path("purelib"))' > "$site/rigga_torch.pth"
     "$PY" -c 'import torch, transformers, wandb, pyarrow.parquet, numpy; print(torch.__version__, transformers.__version__, pyarrow.__version__, numpy.__version__)'
     exec "$PY" -u prepare.py "$ROOT";;
+ d35)
+    ckpt=${D33_CKPT:-$ROOT/runs/d33-rms-normalized-20261229-014317/step_00100}
+    common=(--normalized --from-d33 "$ckpt" --batch 256 --micro 8 "$@")
+    bash run.sh smoke "${common[@]}" --steps 102
+    exec bash run.sh d35-train "${common[@]}";;
+ d35-train) variant=d35-rms; set -- --steps 500 "$@";;
  d34)
     export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0}
     out="$ROOT/runs/d34-$(date +%Y%m%d-%H%M%S)"
@@ -33,7 +39,7 @@ case "$mode" in
  pilot) bash run.sh smoke && exec bash run.sh train "$@"; exit 1;;
  smoke) set -- --steps 2 --smoke "$@";;
  train) ;;
- *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|probe'; exit 2;;
+ *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|probe'; exit 2;;
 esac
 test -s "$ROOT/test.npy" || { echo 'Run prepare first'; exit 1; }
 export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}

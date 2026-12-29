@@ -6,6 +6,7 @@ import os
 import shutil
 import sys
 import time
+from contextlib import nullcontext
 from datetime import timedelta
 from pathlib import Path
 
@@ -95,6 +96,63 @@ def rollout(model, prefix, length):
     return torch.cat([prefix, suffix], dim=1), response_mask(
         suffix, model.config.eos_token_id
     )
+
+
+def backward_batch(objective, teacher, ids, mask, prefix, micro):
+    objective.zero_grad(set_to_none=True)
+    total = torch.zeros((), device=ids.device)
+    for i in range(0, len(ids), micro):
+        x = ids[i : i + micro]
+        with torch.no_grad():
+            targets = states(teacher.model, x, prefix)
+        with objective.no_sync() if i + micro < len(ids) else nullcontext():
+            loss = objective(x, mask[i : i + micro], targets) * (len(x) / len(ids))
+            loss.backward()
+        total.add_(loss.detach())
+        del targets
+    return total
+
+
+def d33_source(a):
+    path = Path(a.from_d33)
+    if path.name != "step_00100" or not (path / "checkpoint_complete").is_file():
+        raise ValueError(f"Expected complete D33 step_00100 at {path}")
+    cfg = json.loads((path.parent / "args.json").read_text())
+    if (
+        cfg["pair"] != PAIR
+        or not cfg["normalized"]
+        or cfg["smoke"]
+        or cfg["steps"] != 100
+        or any(cfg[k] != getattr(a, k) for k in ("seed", "prefix", "response"))
+    ):
+        raise ValueError("Incompatible D33 configuration")
+    last = json.loads((path.parent / "metrics.jsonl").read_text().splitlines()[-1])
+    if last["step"] != 100 or last["prompt_tokens"] != 100 * cfg["batch"] * a.prefix:
+        raise ValueError("Incomplete D33 metrics")
+    return last
+
+
+def prompt_starts(a, train_size, base, skip):
+    draws = torch.randint(
+        train_size - a.prefix + 1,
+        (skip + (a.steps - base) * a.batch,),
+        generator=torch.Generator().manual_seed(a.seed),
+    )
+    return draws[skip:].view(-1, a.batch)
+
+
+def readout_nll(student, teacher, test):
+    from readouts import score
+
+    # D33 and D35 freeze both S readout components.
+    cases = ("DSS", "DTT", "DST", "DTS")
+    values = score(dict(S=student.eval(), D=student, T=teacher.eval()), test, cases)
+    totals = torch.stack(
+        [values[k].sum() for k in cases] + [torch.tensor(len(test))]
+    ).to(test.device)
+    if dist.is_initialized():
+        dist.all_reduce(totals)
+    return dict(zip(cases, (totals[:-1] / totals[-1]).tolist(), strict=True))
 
 
 def blocks(root):
@@ -255,6 +313,8 @@ def main():
     p.add_argument("--root", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--normalized", action="store_true")
+    p.add_argument("--from-d33")
+    p.add_argument("--micro", type=int)
     p.add_argument("--probe", type=Path)
     p.add_argument("--steps", type=int, default=100)
     p.add_argument("--batch", type=int, default=64)
@@ -285,6 +345,12 @@ def main():
         or not 0 < a.lr < 1
     ):
         p.error("Check batch divisibility, lengths, steps and learning rate")
+    if a.micro is None:
+        a.micro = a.batch // world
+    if a.micro < 1 or (a.from_d33 and (a.steps <= 100 or not a.normalized or a.probe)):
+        p.error("Check microbatch or D33 continuation options")
+    source = d33_source(a) if a.from_d33 else None
+    base = source["step"] if source else 0
     torch.cuda.set_device(local)
     dist.init_process_group(
         "nccl", timeout=timedelta(minutes=30), device_id=torch.device("cuda", local)
@@ -379,6 +445,30 @@ def main():
         )
         dist.destroy_process_group()
         return
+    t = evaluate(teacher, test)
+    s = evaluate(student, test)
+    if source:
+        from safetensors.torch import load_model
+
+        load_model(
+            student,
+            str(Path(a.from_d33) / "model.safetensors"),
+            strict=True,
+            device="cpu",
+        )
+        torch.cuda.manual_seed(a.seed + rank + 100000)
+
+    def validation():
+        metrics = geometry(student, teacher, test)
+        if source:
+            scores = readout_nll(student, teacher, test)
+            metrics.update({"readout/" + k: v for k, v in scores.items()})
+            metrics["last_cosine"] = metrics["layer_15/cosine"]
+            nll = scores["DSS"]
+        else:
+            nll = evaluate(student, test)
+        return dict(eval_nll=nll, gap_closed_pct=gap_closed(s, t, nll), **metrics)
+
     student.lm_head.requires_grad_(False)
     student.model.norm.requires_grad_(False)
     objective = DDP(
@@ -394,30 +484,32 @@ def main():
     train = torch.from_numpy(np.load(a.root / "train.npy")).long()
     if len(train) < a.prefix:
         raise ValueError("Insufficient training tokens")
-    starts = torch.randint(
-        len(train) - a.prefix + 1,
-        (a.steps, a.batch),
-        generator=torch.Generator().manual_seed(a.seed),
-    )[:, rank::world]
-    t = evaluate(teacher, test)
-    s = evaluate(student, test)
+    seen = source["response_tokens"] if source else 0
+    prior = source["prompt_tokens"] if source else 0
+    starts = prompt_starts(a, len(train), base, prior // a.prefix)[:, rank::world]
+    initial = validation()
+    if source and not a.smoke and abs(initial["eval_nll"] - source["eval_nll"]) > 0.001:
+        raise RuntimeError(
+            f"D33 NLL mismatch: {initial['eval_nll']} vs {source['eval_nll']}"
+        )
     log(
         dict(
-            step=0,
+            step=base,
             teacher_nll=t,
             initial_nll=s,
-            eval_nll=s,
-            gap_closed_pct=gap_closed(s, t, s),
-            **geometry(student, teacher, test),
+            response_tokens=seen,
+            prompt_tokens=prior,
+            **initial,
         )
     )
-    seen = 0
+    events = [torch.cuda.Event(enable_timing=True) for _ in range(3)]
     start = time.monotonic()
-    for step, offset in enumerate(starts, 1):
+    for update, offset in enumerate(starts, 1):
+        step = base + update
         tick = time.monotonic()
         prefix = train[offset[:, None] + torch.arange(a.prefix)].cuda()
         student.eval()
-        if a.smoke and step == 1:
+        if a.smoke and update == 1:
             with torch.no_grad():
                 pre = student.model(prefix[:, :-1], use_cache=True)
                 dec = student.model(
@@ -433,22 +525,19 @@ def main():
                 if not cosine.item() > 0.98:
                     raise RuntimeError("Cached decode disagrees with full forward")
                 del pre, dec, ref
+        events[0].record()
         ids, mask = rollout(student, prefix, a.response)
-        with torch.no_grad():
-            targets = states(teacher.model, ids, a.prefix)
+        events[1].record()
         student.train()
-        objective.zero_grad(set_to_none=True)
-        loss = objective(ids, mask, targets)
-        loss.backward()
-        del targets
+        loss = backward_batch(objective, teacher, ids, mask, a.prefix, a.micro)
         for model_p, master in zip(params, masters):
             if model_p.grad is None:
                 raise RuntimeError("Missing backbone gradient")
             master.grad = model_p.grad.float()
         norm = nn.utils.clip_grad_norm_(masters, 1.0, error_if_nonfinite=True)
-        opt.param_groups[0]["lr"] = lr = a.lr * min(1, step / a.warmup)
+        opt.param_groups[0]["lr"] = lr = a.lr * min(1, update / a.warmup)
         opt.step()
-        if a.smoke and step == 1:
+        if a.smoke and update == 1:
             changed = torch.stack(
                 [(p != m.bfloat16()).any() for p, m in zip(params, masters)]
             )
@@ -458,9 +547,16 @@ def main():
         with torch.no_grad():
             for model_p, master in zip(params, masters):
                 model_p.copy_(master)
+        events[2].record()
         totals = torch.stack([loss.detach(), mask.sum().float()])
         dist.all_reduce(totals)
         mse, count = totals.tolist()
+        times = torch.tensor(
+            [events[i].elapsed_time(events[i + 1]) for i in range(2)], device=ids.device
+        )
+        dist.all_reduce(times, op=dist.ReduceOp.MAX)
+        generation, training = (times / 1000).tolist()
+        seconds = time.monotonic() - tick
         seen += int(count)
         row = dict(
             step=step,
@@ -468,13 +564,15 @@ def main():
             lr=lr,
             grad_norm=norm.item(),
             response_tokens=seen,
-            prompt_tokens=step * a.batch * a.prefix,
-            step_seconds=time.monotonic() - tick,
+            prompt_tokens=prior + update * a.batch * a.prefix,
+            step_seconds=seconds,
+            rollout_seconds=generation,
+            train_seconds=training,
+            rollout_tokens_per_second=a.batch * a.response / generation,
+            valid_tokens_per_second=count / seconds,
         )
-        if step in (1, 5, a.steps) or step % a.eval_every == 0:
-            nll = evaluate(student, test)
-            row.update(eval_nll=nll, gap_closed_pct=gap_closed(s, t, nll))
-            row.update(geometry(student, teacher, test))
+        if update in (1, 5) or step == a.steps or step % a.eval_every == 0:
+            row.update(validation())
         row["elapsed_seconds"] = time.monotonic() - start
         row["peak_gib"] = torch.cuda.max_memory_allocated() / 2**30
         log(row)

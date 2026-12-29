@@ -19,6 +19,18 @@ class Tests(unittest.TestCase):
         self.assertEqual(s.grad[0, 1:].abs().sum(), 0)
         self.assertGreater(s.grad[1, 2], 0)
 
+    def test_d35_offsets(self):
+        from train import prompt_starts
+        from types import SimpleNamespace
+
+        a = SimpleNamespace(steps=102, batch=256, prefix=128, seed=221)
+        original = torch.randint(
+            9873, (108, 64), generator=torch.Generator().manual_seed(221)
+        )
+        torch.testing.assert_close(
+            prompt_starts(a, 10000, 100, 6400), original[100:].reshape(2, 256)
+        )
+
     def test_gap(self):
         self.assertEqual(gap_closed(4, 2, 3), 50)
         self.assertEqual(gap_closed(4, 2, 5), -50)
@@ -100,6 +112,26 @@ class Tests(unittest.TestCase):
                 summarize(scores)["teacher_readout_delta"],
                 (scores["DTT"] - scores["STT"]).mean().item(),
             )
+        from train import backward_batch, readout_nll
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+
+        d, t = models["D"], models["T"]
+        for key, value in readout_nll(d, t, ids).items():
+            self.assertAlmostEqual(value, scores[key].mean().item())
+        obj = Objective(d.model, normalized=True)
+        obj.no_sync = Mock(side_effect=nullcontext)
+
+        def run(micro):
+            result = backward_batch(obj, t, ids, mask, 8, micro)
+            return result, [
+                p.grad.clone() for p in obj.parameters() if p.grad is not None
+            ]
+
+        full = run(2)
+        split = run(1)
+        torch.testing.assert_close(full, split, atol=1e-5, rtol=1e-4)
+        obj.no_sync.assert_called_once()
         loss = Objective(m.model)(ids, mask, [0.5 * t for t in target])
         loss.backward()
         for name, p in m.model.named_parameters():

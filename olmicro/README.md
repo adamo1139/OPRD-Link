@@ -52,3 +52,13 @@ Kolejne litery oznaczają źródło backbone'u wraz z embeddingami, końcowego R
 - `best_d33_minus_start` porównuje najniższe NLL czterech wariantów D33 z SSS. Jest to wybór na tej samej próbce, więc wymaga potwierdzenia na niezależnych danych.
 
 Ujemne DTT − STT nie gwarantuje przewagi nad SSS. Raport obejmuje również NLL dla każdego okna i podobieństwo kosinusowe odpowiadających sobie wierszy macierzy wag z pominięciem wektorów zerowych.
+
+## D35 · Kontynuacja od D33-100
+
+`bash olmicro/run.sh d35` uruchamia dwie próbne aktualizacje bez zapisu, ponownie ładuje D33-100 i wykonuje kroki 101–500. Domyślne źródło to `runs/d33-rms-normalized-20261229-014317/step_00100` pod OL_ROOT. Opcjonalnie ustaw D33_CKPT na pełną ścieżkę do eksportu. Obok katalogu kroku muszą być args.json i metrics.jsonl. Przed treningiem skrypt sprawdza NLL względem logu D33 z tolerancją 0,001.
+
+Eksport zawiera wagi BF16. Odtwarzamy z nich kopie FP32, zaczynamy ze świeżym AdamW i przez pięć aktualizacji zwiększamy LR do 1e-5. Losowanie prefiksów pomija wcześniejsze 6400 losowań, a generacja używa nowego ziarna. Liczniki tokenów obejmują D33. Cel pozostaje taki jak w D33.
+
+Na ośmiu GPU batch 256 daje 32 równoległe odpowiedzi na kartę, a nauczyciel i uczeń przetwarzają je po 8 z akumulacją gradientów. Wariant mniejszy uruchamia `bash olmicro/run.sh d35 --batch 128`. Przy 256 dodatkowe 400 aktualizacji to 102400 odpowiedzi. Pozycje po EOS pomijamy w stracie. `rollout_tokens_per_second` obejmuje wszystkie generowane pozycje, a `valid_tokens_per_second` liczy ważne tokeny odpowiedzi na sekundę całego kroku bez ewaluacji i zapisu. Czasy generacji i treningu to maksima po kartach.
+
+Ewaluacja w krokach 100, 101, 105 i co 10 mierzy DSS, DTT, DST, DTS według D34 oraz kosinus ostatniej warstwy. Główna metryka pozostaje DSS z punktem odniesienia SSS sprzed D33. Co 10 kroków aktualizujemy rolling, końcowy eksport trafia do step_00500.
