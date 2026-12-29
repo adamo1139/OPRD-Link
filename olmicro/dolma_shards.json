@@ -1,0 +1,41 @@
+{
+  "common_crawl": [
+    "data/common_crawl-games-0015/shard_00000462.jsonl.zst",
+    "data/common_crawl-literature-0017/shard_00000264.jsonl.zst",
+    "data/common_crawl-electronics_and_hardware-0018/shard_00000620.jsonl.zst",
+    "data/common_crawl-religion-0018/shard_00000518.jsonl.zst",
+    "data/common_crawl-games-0019/shard_00001131.jsonl.zst",
+    "data/common_crawl-science_math_and_technology-0017/shard_00001063.jsonl.zst",
+    "data/common_crawl-software_development-0018/shard_00001013.jsonl.zst",
+    "data/common_crawl-food_and_dining-0017/shard_00000028.jsonl.zst",
+    "data/common_crawl-software_development-0018/shard_00000800.jsonl.zst",
+    "data/common_crawl-health-0019/shard_00001495.jsonl.zst",
+    "data/common_crawl-science_math_and_technology-0017/shard_00000779.jsonl.zst",
+    "data/common_crawl-literature-0019/shard_00001065.jsonl.zst",
+    "data/common_crawl-science_math_and_technology-0019/shard_00001272.jsonl.zst",
+    "data/common_crawl-software-0019/shard_00001193.jsonl.zst",
+    "data/common_crawl-science_math_and_technology-0018/shard_00001442.jsonl.zst",
+    "data/common_crawl-education_and_jobs-0019/shard_00000829.jsonl.zst"
+  ],
+  "olmocr_science_pdfs": [
+    "data/olmocr_science_pdfs-science_math_and_technology/shard_00000011.jsonl.zst",
+    "data/olmocr_science_pdfs-science_math_and_technology/shard_00000120.jsonl.zst",
+    "data/olmocr_science_pdfs-science_math_and_technology/shard_00000301.jsonl.zst",
+    "data/olmocr_science_pdfs-science_math_and_technology/shard_00000567.jsonl.zst"
+  ],
+  "stack_edu": [
+    "data/stack_edu-Java/shard_00000039.jsonl.zst",
+    "data/stack_edu-Python/shard_00000007.jsonl.zst",
+    "data/stack_edu-Cpp/shard_00000059.jsonl.zst",
+    "data/stack_edu-Markdown/shard_00000019.jsonl.zst"
+  ],
+  "rpj": [
+    "data/rpj-proofpile-arxiv/shard_00000031.jsonl.zst"
+  ],
+  "finemath": [
+    "data/finemath-3plus/shard_00000063.jsonl.zst"
+  ],
+  "dolma1_7": [
+    "data/dolma1_7-wiki-en/shard_00000059.jsonl.zst"
+  ]
+}

@@ -7,12 +7,12 @@ import time
 from pathlib import Path
 from contextlib import nullcontext
 
-import numpy as np
 import torch
 import torch.distributed as dist
 import torch.nn.functional as F
 from torch.nn.parallel import DistributedDataParallel as DDP
 from safetensors.torch import load_model
+import dolma
 from prepare import PAIR, HASHES, digest
 from train import load_transformers, blocks, evaluate, gap_closed, save_due, save_step
 
@@ -41,21 +41,6 @@ def check_source(path):
         and abs(row["eval_nll"] - D37) < 0.001
     ):
         raise ValueError("Unexpected D37 run")
-
-
-def train_offsets(size, length, count, seed):
-    # Adjacent windows share one context token, never a target within a pass.
-    n = (size - 1) // length
-    if n < 1:
-        raise ValueError("Training split too short")
-    rng = torch.Generator().manual_seed(seed)
-    chunks = []
-    while count:
-        take = min(count, n)
-        offset = torch.randint(size - n * length, (1,), generator=rng)
-        chunks.append(torch.randperm(n, generator=rng)[:take] * length + offset)
-        count -= take
-    return torch.cat(chunks)
 
 
 def cpt_backward(model, windows, micro):
@@ -102,6 +87,9 @@ def main():
         p.error(
             "Check positive settings and divisibility of batch and sequences by world size"
         )
+    if a.length != dolma.LENGTH or a.sequences > dolma.COUNT:
+        p.error("D38 requires length 128 and at most 20000 sequences")
+    mix, manifest = dolma.load(a.root)
     if a.smoke:
         a.sequences = min(a.sequences, 2 * a.batch)
     a.steps = (a.sequences + a.batch - 1) // a.batch
@@ -129,7 +117,8 @@ def main():
             out=str(a.out),
             world_size=world,
             objective="full_cpt",
-            train_sha256=digest(a.root / "train.npy"),
+            dataset=manifest,
+            train_sha256=manifest["sha256"],
             test_sha256=digest(a.root / "test.npy"),
         )
         (a.out / "args.json").write_text(json.dumps(meta, indent=2))
@@ -200,13 +189,15 @@ def main():
     params = list(student.parameters())
     masters = [torch.nn.Parameter(x.detach().float().clone()) for x in params]
     opt = torch.optim.AdamW(masters, lr=a.lr, weight_decay=0, fused=True)
-    train = torch.from_numpy(np.load(a.root / "train.npy")).long()
-    offsets = train_offsets(len(train), a.length, a.sequences, a.seed)
+    train = torch.from_numpy(mix).long()
+    offsets = torch.randperm(
+        len(train), generator=torch.Generator().manual_seed(a.seed)
+    )[: a.sequences]
     start = time.monotonic()
     seen = 0
     for step, group in enumerate(offsets.split(a.batch), 1):
         tick = time.monotonic()
-        windows = train[group[rank::world, None] + torch.arange(a.length + 1)].cuda()
+        windows = train[group[rank::world]].cuda()
         model.train()
         loss = cpt_backward(model, windows, a.micro)
         for x, m in zip(params, masters, strict=True):

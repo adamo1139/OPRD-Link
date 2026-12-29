@@ -31,17 +31,33 @@ class Tests(unittest.TestCase):
             prompt_starts(a, 10000, 100, 6400), original[100:].reshape(2, 256)
         )
 
-    def test_cpt_offsets(self):
-        from cpt import train_offsets
+    def test_cpt_mix(self):
+        import dolma
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import numpy as np
 
-        x = train_offsets(2437593, 128, 20000, 221)
-        self.assertEqual(len(x), 20000)
-        self.assertLess(x.max().item() + 128, 2437593)
-        self.assertTrue((x[:19043].sort().values.diff() == 128).all())
-        parts = x.split(64)
-        self.assertEqual((len(parts), len(parts[-1])), (313, 32))
-        for part in (parts[0], parts[-1]):
-            self.assertEqual(sum(len(part[i::8, None]) for i in range(8)), len(part))
+        self.assertEqual(sum(dolma.quotas().values()), 20000)
+        self.assertEqual(set(dolma.SHARDS), set(dolma.quotas()))
+        if not os.environ.get("OL_TEST_MODELS"):
+            self.skipTest("Set OL_TEST_MODELS for tokenizer")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "student").symlink_to(
+                Path(os.environ["OL_TEST_MODELS"]) / "student"
+            )
+
+            def fake(path, n, tok, eos):
+                return np.full((n, 129), 1, dtype=np.int32)
+
+            with patch.object(dolma, "read_shard", side_effect=fake):
+                dolma.prepare(root)
+            data, _ = dolma.load(root)
+            self.assertEqual(data.shape, (20000, 129))
+            (root / f"{dolma.NAME}.npy").write_bytes(b"corrupt")
+            with self.assertRaises(ValueError):
+                dolma.load(root)
 
     def test_budget(self):
         from train import finish_due

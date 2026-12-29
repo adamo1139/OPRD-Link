@@ -24,6 +24,8 @@ case "$mode" in
     "$PY" -c 'import torch, transformers, wandb, pyarrow.parquet, numpy; print(torch.__version__, transformers.__version__, pyarrow.__version__, numpy.__version__)'
     exec "$PY" -u prepare.py "$ROOT";;
  d38)
+    "$PY" -c 'import zstandard' 2>/dev/null || uv pip install --python "$PY" 'zstandard==0.23.0'
+    "$PY" -u dolma.py "$ROOT"
     bash run.sh d38-smoke "$@"
     exec bash run.sh d38-train "$@";;
  d38-smoke|d38-train)
