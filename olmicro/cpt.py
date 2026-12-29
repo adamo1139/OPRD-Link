@@ -14,6 +14,7 @@ import torch.nn.functional as F
 from torch.nn.parallel import DistributedDataParallel as DDP
 from safetensors.torch import load_model
 import dolma
+from diloco import DiLoCo
 from prepare import PAIR, HASHES, digest
 from train import (
     states,
@@ -86,7 +87,11 @@ def cpt_backward(model, windows, micro, teacher=None):
     total = torch.zeros((), device=windows.device)
     for i in range(0, len(windows), micro):
         part = windows[i : i + micro]
-        with model.no_sync() if i + micro < len(windows) else nullcontext():
+        with (
+            model.no_sync()
+            if isinstance(model, DDP) and i + micro < len(windows)
+            else nullcontext()
+        ):
             targets = None
             if teacher is not None:
                 with torch.no_grad():
@@ -100,7 +105,7 @@ def cpt_backward(model, windows, micro, teacher=None):
 
 
 def snapshot_rd(params):
-    # DDP has already averaged the accumulated gradients across workers.
+    # DDP averages before this snapshot. DiLoCo keeps both gradients local.
     return [p.grad.detach().clone() if p.grad is not None else None for p in params]
 
 
@@ -155,7 +160,27 @@ def main():
     p.add_argument("--rolling-every", type=int, default=50)
     p.add_argument("--no-wandb", action="store_true")
     p.add_argument("--smoke", action="store_true")
+    p.add_argument("--local-steps", type=int, default=0)
+    p.add_argument("--outer-lr", type=float, default=0.7)
+    p.add_argument("--outer-momentum", type=float, default=0.9)
+    p.add_argument("--bench-steps", type=int, default=0)
     a = p.parse_args()
+    if a.local_steps and (
+        a.local_steps < 1
+        or not a.offline_rd
+        or not 0 < a.outer_lr <= 2
+        or not 0 <= a.outer_momentum < 1
+        or a.eval_every % a.local_steps
+        or a.rolling_every % a.local_steps
+    ):
+        p.error(
+            "DiLoCo requires offline RD, valid outer settings and eval/save periods divisible by local steps"
+        )
+    if a.bench_steps:
+        if a.smoke or a.bench_steps < 1 or (a.bench_steps + 2) * a.batch > a.sequences:
+            p.error("Benchmark requires two warmup batches plus the measured batches")
+        a.sequences = (a.bench_steps + 2) * a.batch
+        a.no_wandb = True
     rank, world, local = [
         int(os.environ[k]) for k in ("RANK", "WORLD_SIZE", "LOCAL_RANK")
     ]
@@ -286,16 +311,23 @@ def main():
             **initial,
         )
     )
-    model = DDP(
-        NextTokenLoss(student),
-        device_ids=[local],
-        broadcast_buffers=False,
-        gradient_as_bucket_view=True,
-        find_unused_parameters=a.offline_rd,
-    )
+    model = NextTokenLoss(student)
+    if not a.local_steps:
+        model = DDP(
+            model,
+            device_ids=[local],
+            broadcast_buffers=False,
+            gradient_as_bucket_view=True,
+            find_unused_parameters=a.offline_rd,
+        )
     params = list(student.parameters())
     masters = [torch.nn.Parameter(x.detach().float().clone()) for x in params]
     opt = torch.optim.AdamW(masters, lr=a.lr, weight_decay=0, fused=True)
+    outer = (
+        DiLoCo(masters, a.local_steps, a.outer_lr, a.outer_momentum)
+        if a.local_steps
+        else None
+    )
     train = torch.from_numpy(mix)
     offsets = torch.randperm(
         len(train), generator=torch.Generator().manual_seed(a.seed)
@@ -303,6 +335,11 @@ def main():
     start = time.monotonic()
     seen = 0
     for step, group in enumerate(offsets.split(a.batch), 1):
+        if a.bench_steps and step == 3:
+            torch.cuda.synchronize()
+            dist.barrier()
+            bench_start = time.monotonic()
+            bench_sync = 0.0
         tick = time.monotonic()
         windows = train[group[rank::world]].to(device="cuda", dtype=torch.long)
         model.train()
@@ -313,9 +350,15 @@ def main():
             ce_loss = cpt_backward(model, windows, a.micro)
             extra = mix_gradients(params, masters, rd, a.cpt_share)
             del rd
-            dist.all_reduce(rd_loss)
-            dist.all_reduce(ce_loss)
-            extra.update(rd_mse=rd_loss.item() / world, cpt_nll=ce_loss.item() / world)
+            if outer:
+                model.zero_grad(set_to_none=True)
+            else:
+                dist.all_reduce(rd_loss)
+                dist.all_reduce(ce_loss)
+            divisor = 1 if outer else world
+            extra.update(
+                rd_mse=rd_loss.item() / divisor, cpt_nll=ce_loss.item() / divisor
+            )
             loss = ce_loss + extra["rd_scale"] * rd_loss
         else:
             loss = cpt_backward(model, windows, a.micro)
@@ -328,13 +371,24 @@ def main():
         opt.param_groups[0]["lr"] = lr = a.lr * min(step / 5, 1)
         opt.step()
         opt.zero_grad(set_to_none=True)
+        if outer:
+            warm = 2 if a.bench_steps else 0
+            if step == warm or (step > warm and outer.due(step - warm, a.steps - warm)):
+                torch.cuda.synchronize()
+                t = time.monotonic()
+                outer.sync()
+                torch.cuda.synchronize()
+                seconds = time.monotonic() - t
+                extra.update(outer_seconds=seconds, outer_step=outer.updates)
+                if a.bench_steps and step > warm:
+                    bench_sync += seconds
         with torch.no_grad():
             for x, m in zip(params, masters, strict=True):
                 x.copy_(m)
         seen += len(group)
         row = dict(
             step=step,
-            loss=loss.item() / world,
+            loss=loss.item() / (1 if outer else world),
             **extra,
             lr=lr,
             grad_norm=norm.item(),
@@ -343,14 +397,24 @@ def main():
             step_seconds=time.monotonic() - tick,
             eta_hours=(time.monotonic() - start) / step * (a.steps - step) / 3600,
         )
-        if step in (1, 5, a.steps) or step % a.eval_every == 0:
+        if a.bench_steps and step == a.steps:
+            torch.cuda.synchronize()
+            dist.barrier()
+            duration = time.monotonic() - bench_start
+            row.update(
+                bench_seconds=duration,
+                bench_outer_seconds=bench_sync,
+                bench_tokens_per_second=a.bench_steps * a.batch * a.length / duration,
+            )
+        early = step == a.local_steps if outer else step in (1, 5)
+        if not a.bench_steps and (early or step == a.steps or step % a.eval_every == 0):
             row.update(validate())
         row.update(
             elapsed_seconds=time.monotonic() - start,
             peak_gib=torch.cuda.max_memory_allocated() / 2**30,
         )
         log(row)
-        if save_due(a, step):
+        if not a.bench_steps and save_due(a, step):
             if rank == 0:
                 save_step(student, a, step)
             dist.barrier()

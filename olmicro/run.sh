@@ -23,6 +23,30 @@ case "$mode" in
     "$BASE" -c 'import sysconfig;print(sysconfig.get_path("purelib"))' > "$site/rigga_torch.pth"
     "$PY" -c 'import torch, transformers, wandb, pyarrow.parquet, numpy; print(torch.__version__, transformers.__version__, pyarrow.__version__, numpy.__version__)'
     exec "$PY" -u prepare.py "$ROOT";;
+ diloco)
+    common=(--offline-rd --lr 2e-5 --cpt-share 0.10 --local-steps 16 --eval-every 32 --rolling-every 64 "$@")
+    bash run.sh diloco-smoke "${common[@]}"
+    exec bash run.sh diloco-train "${common[@]}";;
+ bench-diloco)
+    bench=$(mktemp -d "$ROOT/runs/bench-XXXXXXXX")
+    common=(--offline-rd --lr 2e-5 --cpt-share 0.10 --eval-every 32 --rolling-every 64 --bench-steps 16 "$@")
+    OL_BENCH_OUT="$bench/ddp" bash run.sh bench-ddp "${common[@]}" --local-steps 0
+    OL_BENCH_OUT="$bench/local" bash run.sh bench-local --local-steps 16 "${common[@]}"
+    "$PY" - "$bench" <<'PYBENCH'
+import json, sys
+from pathlib import Path
+rates = []
+for name in ("ddp", "local"):
+    row = json.loads((Path(sys.argv[1])/name/"metrics.jsonl").read_text().splitlines()[-1])
+    rates.append(row["bench_tokens_per_second"])
+    print(f'{name}: {rates[-1]:.0f} tok/s, {row["bench_seconds"]:.2f} s, outer {row["bench_outer_seconds"]:.2f} s')
+print(f'DiLoCo / DDP: {rates[1]/rates[0]:.3f}x')
+PYBENCH
+    exit 0;;
+ bench-ddp|bench-local|diloco-smoke|diloco-train)
+    entry=cpt.py
+    variant=offline-rd
+    if [[ "$mode" == diloco-smoke ]]; then set -- --smoke "$@"; fi;;
  d39)
     common=(--offline-rd --lr 2e-5 --cpt-share 0.10 "$@")
     bash run.sh d39-smoke "${common[@]}"
@@ -66,12 +90,13 @@ case "$mode" in
  pilot) bash run.sh smoke && exec bash run.sh train "$@"; exit 1;;
  smoke) set -- --steps 2 --smoke "$@";;
  train) ;;
- *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|d37|d38|d39|probe'; exit 2;;
+ *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|d37|d38|d39|diloco|bench-diloco|probe'; exit 2;;
 esac
 test -s "$ROOT/test.npy" || { echo 'Run prepare first'; exit 1; }
 export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}
 if [[ "$mode" == smoke ]]; then OL_ROOT="$ROOT" "$PY" train.py --check-imports; fi
 IFS=, read -ra dev <<< "$CUDA_VISIBLE_DEVICES"
 out="$ROOT/runs/$variant-$mode-$(date +%Y%m%d-%H%M%S)"
+if [[ "$mode" == bench-* ]]; then out=${OL_BENCH_OUT:?}; fi
 echo "$out"
 "$PY" -m torch.distributed.run --standalone --nproc-per-node="${#dev[@]}" "$entry" --root "$ROOT" --out "$out" "$@" 2>&1 | tee "$out.log"
