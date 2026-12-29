@@ -68,7 +68,7 @@ class NextTokenLoss(torch.nn.Module):
                 states(self.student.model, ids, 0),
                 targets,
                 torch.ones_like(ids, dtype=torch.bool),
-                normalized=True,
+                normalized=False,
             )
         hidden = self.student.model(
             part[:, :-1].contiguous(), use_cache=False
@@ -205,7 +205,7 @@ def main():
             root=str(a.root),
             out=str(a.out),
             world_size=world,
-            objective="offline_rms_rd_cpt" if a.offline_rd else "full_cpt",
+            objective="offline_raw_mse_rd_cpt" if a.offline_rd else "full_cpt",
             dataset=manifest,
             train_sha256=manifest["sha256"],
             test_sha256=digest(a.root / "test.npy"),

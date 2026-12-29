@@ -124,6 +124,14 @@ class Tests(unittest.TestCase):
 
         cpt = deepcopy(m).requires_grad_(True)
         objective = NextTokenLoss(cpt)
+        # Same direction, different scale: RMS/L2 normalization would give zero.
+        with torch.no_grad():
+            raw = states(cpt.model, ids[:, :-1].contiguous(), 0)
+            expected_rd = torch.stack([h.float().square().mean() for h in raw]).mean()
+            self.assertGreater(expected_rd.item(), 0)
+            torch.testing.assert_close(
+                objective(ids, [2 * h for h in raw]), expected_rd
+            )
         objective.no_sync = nullcontext
         long_ids = torch.randint(100, (2, 2049))
         expected = cpt(long_ids, labels=long_ids, use_cache=False).loss
