@@ -14,6 +14,7 @@ import torch.nn.functional as F
 from torch.nn.parallel import DistributedDataParallel as DDP
 from safetensors.torch import load_model
 import dolma
+from flexkd import FlexKD, rank_features
 from diloco import DiLoCo
 from prepare import PAIR, HASHES, digest
 from train import (
@@ -164,7 +165,11 @@ def main():
     p.add_argument("--outer-lr", type=float, default=0.7)
     p.add_argument("--outer-momentum", type=float, default=0.9)
     p.add_argument("--bench-steps", type=int, default=0)
+    p.add_argument("--flex-kd", action="store_true")
+    p.add_argument("--calibration", type=int, default=128)
+    p.add_argument("--flex-alpha", type=float, default=0.05)
     a = p.parse_args()
+    distilling = a.offline_rd or a.flex_kd
     if a.local_steps and (
         a.local_steps < 1
         or not a.offline_rd
@@ -199,12 +204,28 @@ def main():
         p.error(
             f"D38 requires length {dolma.LENGTH} and at most {dolma.COUNT} sequences"
         )
+    if a.flex_kd:
+        if (
+            a.offline_rd
+            or a.local_steps
+            or a.bench_steps
+            or a.batch != world * a.micro
+            or a.sequences % a.batch
+            or a.calibration % world
+            or not world <= a.calibration <= a.sequences
+            or not 0 <= a.flex_alpha < float("inf")
+        ):
+            p.error(
+                "Flex-KD needs one full microbatch/rank, whole batches, calibration divisible by world size and no other objectives"
+            )
+        if a.smoke:
+            a.calibration = world
     mix, manifest = dolma.load(a.root)
     if a.smoke:
         a.sequences = min(a.sequences, 2 * a.batch)
     a.steps = (a.sequences + a.batch - 1) // a.batch
-    path = a.root / "student" if a.offline_rd else a.root / "runs" / SOURCE
-    if not a.offline_rd:
+    path = a.root / "student" if distilling else a.root / "runs" / SOURCE
+    if not distilling:
         check_source(path)
     factory = load_transformers()
     torch.cuda.set_device(local)
@@ -215,11 +236,8 @@ def main():
         a.out.mkdir()
         for k, v in HASHES.items():
             if (
-                (
-                    k.startswith("student/")
-                    or (a.offline_rd and k.startswith("teacher/"))
-                )
-                and (a.offline_rd or not k.endswith(".safetensors"))
+                (k.startswith("student/") or (distilling and k.startswith("teacher/")))
+                and (distilling or not k.endswith(".safetensors"))
                 and digest(a.root / k) != v
             ):
                 raise ValueError(f"Unexpected student file {k}")
@@ -230,7 +248,11 @@ def main():
             root=str(a.root),
             out=str(a.out),
             world_size=world,
-            objective="offline_raw_mse_rd_cpt" if a.offline_rd else "full_cpt",
+            objective="flexkd_reverse_kl"
+            if a.flex_kd
+            else "offline_raw_mse_rd_cpt"
+            if a.offline_rd
+            else "full_cpt",
             dataset=manifest,
             train_sha256=manifest["sha256"],
             test_sha256=digest(a.root / "test.npy"),
@@ -263,7 +285,7 @@ def main():
         attn_implementation="sdpa",
     )
     teacher = None
-    if a.offline_rd:
+    if distilling:
         teacher = (
             factory.from_pretrained(
                 a.root / "teacher",
@@ -298,7 +320,7 @@ def main():
         )
 
     initial = validate()
-    if abs(initial["eval_nll"] - (STUDENT if a.offline_rd else D37)) > 0.001:
+    if abs(initial["eval_nll"] - (STUDENT if distilling else D37)) > 0.001:
         raise RuntimeError(f"Initial NLL mismatch {initial}")
     if teacher is not None and abs(evaluate(teacher, test) - TEACHER) > 0.001:
         raise RuntimeError("Teacher NLL mismatch")
@@ -311,7 +333,7 @@ def main():
             **initial,
         )
     )
-    model = NextTokenLoss(student)
+    model = FlexKD(student) if a.flex_kd else NextTokenLoss(student)
     if not a.local_steps:
         model = DDP(
             model,
@@ -322,7 +344,11 @@ def main():
         )
     params = list(student.parameters())
     masters = [torch.nn.Parameter(x.detach().float().clone()) for x in params]
-    opt = torch.optim.AdamW(masters, lr=a.lr, weight_decay=0, fused=True)
+    opt = (
+        torch.optim.Adam(masters, lr=a.lr, weight_decay=1e-6, fused=True)
+        if a.flex_kd
+        else torch.optim.AdamW(masters, lr=a.lr, weight_decay=0, fused=True)
+    )
     outer = (
         DiLoCo(masters, a.local_steps, a.outer_lr, a.outer_momentum)
         if a.local_steps
@@ -332,6 +358,23 @@ def main():
     offsets = torch.randperm(
         len(train), generator=torch.Generator().manual_seed(a.seed)
     )[: a.sequences]
+    if a.flex_kd:
+        calibration = train[offsets[: a.calibration][rank::world]].to(
+            device="cuda", dtype=torch.long
+        )
+        order, scores = rank_features(
+            teacher, calibration, student.lm_head.weight.size(1)
+        )
+        if rank == 0:
+            (a.out / "ranking.json").write_text(
+                json.dumps(
+                    dict(order=order.tolist(), scores=scores.tolist()), allow_nan=False
+                )
+            )
+            print(
+                f"Flex-KD calibrated on {a.calibration} windows, selected {len(order)} features",
+                flush=True,
+            )
     start = time.monotonic()
     seen = 0
     for step, group in enumerate(offsets.split(a.batch), 1):
@@ -344,7 +387,21 @@ def main():
         windows = train[group[rank::world]].to(device="cuda", dtype=torch.long)
         model.train()
         extra = {}
-        if teacher is not None:
+        if a.flex_kd:
+            model.zero_grad(set_to_none=True)
+            flex, kl = model(windows, teacher, order)
+            (kl + a.flex_alpha * flex).backward()
+            for x, m in zip(params, masters, strict=True):
+                m.grad = x.grad.float()
+            model.zero_grad(set_to_none=True)
+            metrics = torch.stack([flex.detach(), kl.detach()])
+            dist.all_reduce(metrics)
+            loss = metrics[1] + a.flex_alpha * metrics[0]
+            extra.update(
+                flex_sum=metrics[0].item() / world, reverse_kl=metrics[1].item() / world
+            )
+            del flex, kl
+        elif teacher is not None:
             rd_loss = cpt_backward(model, windows, a.micro, teacher)
             rd = snapshot_rd(params)
             ce_loss = cpt_backward(model, windows, a.micro)
@@ -368,7 +425,7 @@ def main():
                 m.grad = x.grad.float()
             dist.all_reduce(loss)
         norm = torch.nn.utils.clip_grad_norm_(masters, 1.0, error_if_nonfinite=True)
-        opt.param_groups[0]["lr"] = lr = a.lr * min(step / 5, 1)
+        opt.param_groups[0]["lr"] = lr = a.lr if a.flex_kd else a.lr * min(step / 5, 1)
         opt.step()
         opt.zero_grad(set_to_none=True)
         if outer:
