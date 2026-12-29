@@ -24,3 +24,18 @@ Domyślnie co 10 kroków przed końcem treningu powstaje eksport HF w `rolling/s
 - [Równanie 6](https://arxiv.org/html/2606.06021v4#S3.SS1). Surowe MSE wyjść wszystkich 15 bloków przed końcowym RMSNorm. Średnia po cechach, tokenach kontynuacji do pierwszego EOS włącznie, warstwach i przykładach. Zamrożony nauczyciel, końcowy norm i głowica ucznia. Bez adapterów, CE, KL i normalizacji reprezentacji.
 - WikiText-2 test, pierwsze i ostatnie 64 pełne okna po 512 jak w sondzie Machiny. Każde okno daje 511 predykcji. Ocena startowa obu modeli i ucznia po krokach 1, 5, co 10 oraz na końcu. Ten test służy do monitorowania pilota. Do ostatecznej oceny po doborze hiperparametrów potrzebny będzie niezależny zbiór.
 - W metrics.jsonl metryka gap_closed_pct = 100 × (NLL_start − NLL_teraz) / (NLL_start − NLL_teacher). Zero to start, 100 to wynik nauczyciela, wartości ujemne to regresja. Interpretować wraz z response_tokens, prompt_tokens i elapsed_seconds. Spadek oprd_mse może wynikać z samej zmiany skali.
+
+## D32 i D33
+
+D32 (Vanilla, W&B t672g27z) po 100 krokach i 805 779 nadzorowanych tokenach kontynuacji podniósł NLL z 3,22285 do 10,64726. Zamknięcie luki wyniosło −1884,32%. Przyczyna regresji pozostaje otwarta.
+
+Po przygotowaniu danych można osobno porównać wagi początkowe z zapisanym modelem D32 i uruchomić D33 od oryginalnego studenta.
+
+```bash
+bash olmicro/run.sh probe /media/nvme_2tb/maked/olmicro_oprd/runs/vanilla-train-20261229-012235/step_00100
+bash olmicro/run.sh d33
+```
+
+D33 wykonuje smoke i 100 kroków z identycznym harmonogramem i próbkowaniem prefiksów. Jedyna zmiana celu to podzielenie każdego wektora ucznia i nauczyciela przez jego własny RMS w FP32 (minimum 1e-6) przed obliczeniem MSE. Gradient przechodzi przez normalizację ucznia. Rollouty mogą się różnić wraz ze zmianami wag. Sam trening bez smoke uruchamia tryb `normalized`.
+
+Podczas każdej ewaluacji na stałych oknach testowych mierzymy na wszystkich pozycjach RMS aktywacji, stosunek RMS ucznia do RMS nauczyciela, średni kosinus na token i surowe MSE. `geometry/radial_fraction` to suma kwadratów różnic długości wektorów podzielona przez sumę kwadratów odległości wektorów po tokenach i warstwach. Pozostałe wartości `geometry/*` są średnimi z warstw. Pomiary per warstwa trafiają do metrics.jsonl i w treningu także do W&B. Sonda zapisuje wyłącznie lokalny raport, nie modyfikuje wag.

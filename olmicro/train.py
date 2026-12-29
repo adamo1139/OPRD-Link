@@ -41,26 +41,37 @@ def states(backbone, ids, start):
     return outputs
 
 
-def vanilla(student, teacher, mask):
+def unit_rms(x):
+    return x * x.square().mean(-1, keepdim=True).clamp_min(1e-12).rsqrt()
+
+
+def vanilla(student, teacher, mask, normalized=False):
     # Per-response token mean, then equal weight for each layer and response.
     weights = mask.float() / mask.sum(1, keepdim=True)
     loss = []
     for s, t in zip(student, teacher, strict=True):
         if s.shape != t.shape or s.shape[:2] != mask.shape:
             raise ValueError("Mismatched representation shapes")
-        mse = (s.float() - t.detach().float()).square().mean(-1)
+        s, t = s.float(), t.detach().float()
+        if normalized:
+            s, t = unit_rms(s), unit_rms(t)
+        mse = (s - t).square().mean(-1)
         loss.append((mse * weights).sum(1).mean())
     return torch.stack(loss).mean()
 
 
 class Objective(nn.Module):
-    def __init__(self, backbone):
+    def __init__(self, backbone, normalized=False):
         super().__init__()
         self.backbone = backbone
+        self.normalized = normalized
 
     def forward(self, ids, mask, targets):
         return vanilla(
-            states(self.backbone, ids, ids.size(1) - mask.size(1)), targets, mask
+            states(self.backbone, ids, ids.size(1) - mask.size(1)),
+            targets,
+            mask,
+            self.normalized,
         )
 
 
@@ -108,6 +119,56 @@ def evaluate(model, windows):
     if not np.isfinite(value):
         raise FloatingPointError("Nonfinite evaluation loss")
     return value
+
+
+def geometry_sums(s, t):
+    s, t = s.float(), t.float()
+    a = s.square().mean(-1)
+    b = t.square().mean(-1)
+    return torch.stack(
+        [
+            a.sum(),
+            b.sum(),
+            F.cosine_similarity(s, t, dim=-1).sum(),
+            (s - t).square().mean(-1).sum(),
+            (a.sqrt() - b.sqrt()).square().sum(),
+            a.new_tensor(a.numel()),
+        ]
+    )
+
+
+@torch.no_grad()
+def geometry(student, teacher, windows):
+    student.eval()
+    teacher.eval()
+    totals = torch.zeros(
+        len(student.model.layers), 6, device=windows.device, dtype=torch.float64
+    )
+    for x in windows.split(4):
+        left = states(student.model, x, 0)
+        right = states(teacher.model, x, 0)
+        for i, (s, t) in enumerate(zip(left, right, strict=True)):
+            totals[i] += geometry_sums(s, t)
+        del left, right
+    if dist.is_initialized():
+        dist.all_reduce(totals)
+    metrics = {}
+    for i, (a, b, cos, mse, radial, n) in enumerate(totals.tolist(), 1):
+        layer = f"layer_{i:02d}"
+        metrics[f"{layer}/student_rms"] = (a / n) ** 0.5
+        metrics[f"{layer}/teacher_rms"] = (b / n) ** 0.5
+        metrics[f"{layer}/rms_ratio"] = (a / max(b, 1e-30)) ** 0.5
+        metrics[f"{layer}/cosine"] = cos / n
+        metrics[f"{layer}/raw_mse"] = mse / n
+        metrics[f"{layer}/radial_fraction"] = radial / max(mse, 1e-30)
+    for name in ("rms_ratio", "cosine", "raw_mse"):
+        metrics[f"geometry/{name}"] = sum(
+            v for k, v in metrics.items() if k.endswith("/" + name)
+        ) / len(totals)
+    metrics["geometry/radial_fraction"] = (
+        totals[:, 4].sum() / totals[:, 3].sum().clamp_min(1e-30)
+    ).item()
+    return metrics
 
 
 def gap_closed(initial, teacher, current):
@@ -164,7 +225,9 @@ def load_transformers():
     # USE_HUB_KERNELS=0 still constructs LayerRepository in Transformers 5.12.1.
     # Hide it in this worker only. FLA, Triton and torch kernels are independent.
     sys.modules["kernels"] = None
-    sys.modules["torchaudio"] = None  # Text only, avoid loading unrelated audio binaries.
+    sys.modules["torchaudio"] = (
+        None  # Text only, avoid loading unrelated audio binaries.
+    )
     from transformers import AutoModelForCausalLM
     from transformers.integrations import hub_kernels
 
@@ -191,6 +254,8 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--root", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--normalized", action="store_true")
+    p.add_argument("--probe", type=Path)
     p.add_argument("--steps", type=int, default=100)
     p.add_argument("--batch", type=int, default=64)
     p.add_argument("--prefix", type=int, default=128)
@@ -227,13 +292,15 @@ def main():
     torch.manual_seed(a.seed + rank)
     wb = None
     meta = dict(vars(a), pair=PAIR, root=str(a.root), out=str(a.out), world_size=world)
+    if a.probe:
+        meta["probe"] = str(a.probe)
     if rank == 0:
         a.out.mkdir()
         (a.out / "args.json").write_text(json.dumps(meta, indent=2))
         for name, value in HASHES.items():
             if digest(a.root / name) != value:
                 raise ValueError(f"Corrupt input {name}, rerun prepare")
-        if not (a.smoke or a.no_wandb):
+        if not (a.smoke or a.probe or a.no_wandb):
             import wandb
 
             wb = wandb.init(
@@ -244,7 +311,12 @@ def main():
     def log(row):
         if rank == 0:
             line = json.dumps(row, allow_nan=False)
-            print(line, flush=True)
+            print(
+                json.dumps(
+                    {k: v for k, v in row.items() if not k.startswith("layer_")}
+                ),
+                flush=True,
+            )
             with (a.out / "metrics.jsonl").open("a") as f:
                 print(line, file=f)
             if wb:
@@ -275,10 +347,42 @@ def main():
     teacher = load("teacher").requires_grad_(False)
     if rank == 0:
         dist.barrier()
+    test = blocks(a.root)
+    if a.smoke:
+        test = test[:16]
+    test = test[rank::world].cuda()
+    if a.probe:
+        from safetensors.torch import load_model
+
+        t = evaluate(teacher, test)
+        s = evaluate(student, test)
+        log(
+            dict(
+                step=0,
+                teacher_nll=t,
+                eval_nll=s,
+                gap_closed_pct=gap_closed(s, t, s),
+                **geometry(student, teacher, test),
+            )
+        )
+        load_model(
+            student, str(a.probe / "model.safetensors"), strict=True, device="cpu"
+        )
+        current = evaluate(student, test)
+        log(
+            dict(
+                checkpoint=str(a.probe),
+                eval_nll=current,
+                gap_closed_pct=gap_closed(s, t, current),
+                **geometry(student, teacher, test),
+            )
+        )
+        dist.destroy_process_group()
+        return
     student.lm_head.requires_grad_(False)
     student.model.norm.requires_grad_(False)
     objective = DDP(
-        Objective(student.model),
+        Objective(student.model, normalized=a.normalized),
         device_ids=[local],
         broadcast_buffers=False,
         gradient_as_bucket_view=True,
@@ -287,10 +391,6 @@ def main():
     # FP32 optimizer copies prevent small updates disappearing in BF16.
     masters = [nn.Parameter(t.detach().float().clone()) for t in params]
     opt = torch.optim.AdamW(masters, lr=a.lr, weight_decay=0, fused=True)
-    test = blocks(a.root)
-    if a.smoke:
-        test = test[:16]
-    test = test[rank::world].cuda()
     train = torch.from_numpy(np.load(a.root / "train.npy")).long()
     if len(train) < a.prefix:
         raise ValueError("Insufficient training tokens")
@@ -308,6 +408,7 @@ def main():
             initial_nll=s,
             eval_nll=s,
             gap_closed_pct=gap_closed(s, t, s),
+            **geometry(student, teacher, test),
         )
     )
     seen = 0
@@ -373,6 +474,7 @@ def main():
         if step in (1, 5, a.steps) or step % a.eval_every == 0:
             nll = evaluate(student, test)
             row.update(eval_nll=nll, gap_closed_pct=gap_closed(s, t, nll))
+            row.update(geometry(student, teacher, test))
         row["elapsed_seconds"] = time.monotonic() - start
         row["peak_gib"] = torch.cuda.max_memory_allocated() / 2**30
         log(row)

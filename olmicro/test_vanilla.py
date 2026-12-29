@@ -67,6 +67,12 @@ class Tests(unittest.TestCase):
                 rtol=1e-4,
             )
             target = states(m.model, ids, 8)
+        from train import geometry
+
+        stats = geometry(m, m, ids)
+        self.assertAlmostEqual(stats["geometry/rms_ratio"], 1.0)
+        self.assertAlmostEqual(stats["geometry/cosine"], 1.0, places=5)
+        self.assertEqual(stats["geometry/raw_mse"], 0.0)
         loss = Objective(m.model)(ids, mask, [0.5 * t for t in target])
         loss.backward()
         for name, p in m.model.named_parameters():
@@ -117,3 +123,23 @@ class Tests(unittest.TestCase):
             self.assertTrue(save_due(a, 30))
             a.smoke = True
             self.assertFalse(save_due(a, 30))
+
+    def test_normalized(self):
+        from train import geometry_sums
+
+        s = torch.tensor([[[3.0, 4.0], [1.0, 0.0], [8.0, 9.0]]], requires_grad=True)
+        t = torch.tensor([[[6.0, 8.0], [0.0, 3.0], [4.0, 5.0]]], requires_grad=True)
+        mask = torch.tensor([[True, True, False]])
+        loss = vanilla([s], [t], mask, normalized=True)
+        torch.testing.assert_close(loss, torch.tensor(1.0))
+        torch.testing.assert_close(
+            loss, vanilla([s * 0.01], [t * 5], mask, normalized=True)
+        )
+        loss.backward()
+        self.assertIsNone(t.grad)
+        self.assertEqual(s.grad[:, 2].abs().sum(), 0)
+        torch.testing.assert_close((s * s.grad).sum(-1), torch.zeros(1, 3))
+        a, b, cos, mse, radial, n = geometry_sums(s, 2 * s)
+        torch.testing.assert_close(b, 4 * a)
+        torch.testing.assert_close(cos, n)
+        torch.testing.assert_close(mse, radial)
