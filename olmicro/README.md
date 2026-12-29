@@ -88,3 +88,11 @@ Skrypt publikuje dwa publiczne modele RockTheBoat z D32 i D33. Po sprawdzeniu ob
 Cel to MSE po normalizacji RMS jak w D33. Batch globalny 256, mikrobatche po 8, LR 1e-5 po pięciu krokach rozgrzewki. Ewaluacja po 1, 5 i co 25 kroków oraz na końcu. gap_closed_pct odnosi się do oryginalnego studenta (SSS), hybrid_gap_closed_pct do TSTT. Ujemne delta_vs_student oznacza wynik lepszy od SSS.
 
 Domyślnie kończymy po 2000 krokach lub po około ośmiu godzinach od startu launchera. Ranga 0 rezerwuje 90 s i średni czas kroku na zakończenie, synchronizuje decyzję i uruchamia końcowy pomiar oraz zapis pod faktycznym numerem kroku. Jest to limit miękki. Opcja `--hours 0` wyłącza limit. Rolling co 50 kroków, osobny końcowy eksport HF, bez uploadu. Potrzeba ok. 3,3 GB na wagi i zapasu na logi.
+
+## D38 · CPT 20k od D37-2130
+
+Na rigga uruchom `bash olmicro/run.sh d38`. Źródłem jest `runs/teacher-io-d37-train-20261229-022508/step_02130`. Skrypt wykonuje dwa próbne kroki bez zapisu, ponownie ładuje eksport i zaczyna CPT ze świeżym AdamW. Oba uruchomienia sprawdzają początkowe NLL 4,57659 z tolerancją 0,001 na tych samych 128 oknach WikiText-2 test co D37.
+
+20k oznacza 20 000 sekwencji po 128 predykcji kolejnego tokenu z lokalnego WikiText-2 raw train. Losujemy kolejność pełnych okien bez powtórzeń w obrębie przebiegu. Po 19 043 oknach dobieramy 957 z kolejnego przetasowania z nowym losowym przesunięciem. Łącznie 2 560 000 celów. Trenujemy wszystkie wagi przez CE, również embeddingi, końcową normę i głowicę. Nie generujemy rolloutów. Batch 64, mikrobatche po 4, 313 aktualizacji z ostatnim batchem 32, LR 1e-5 po pięciu krokach rozgrzewki.
+
+Ewaluacja po 1, 5, co 20 i na końcu. Ujemne delta_vs_d37 oznacza poprawę względem źródła, ujemne delta_vs_student oznacza zejście poniżej 3,22285. Rolling co 50 i osobny końcowy step_00313 w nowym katalogu. Zysk względem samego CPT wymaga odrębnej kontroli z oryginalnego studenta.

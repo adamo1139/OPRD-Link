@@ -31,6 +31,18 @@ class Tests(unittest.TestCase):
             prompt_starts(a, 10000, 100, 6400), original[100:].reshape(2, 256)
         )
 
+    def test_cpt_offsets(self):
+        from cpt import train_offsets
+
+        x = train_offsets(2437593, 128, 20000, 221)
+        self.assertEqual(len(x), 20000)
+        self.assertLess(x.max().item() + 128, 2437593)
+        self.assertTrue((x[:19043].sort().values.diff() == 128).all())
+        parts = x.split(64)
+        self.assertEqual((len(parts), len(parts[-1])), (313, 32))
+        for part in (parts[0], parts[-1]):
+            self.assertEqual(sum(len(part[i::8, None]) for i in range(8)), len(part))
+
     def test_budget(self):
         from train import finish_due
 
@@ -86,6 +98,20 @@ class Tests(unittest.TestCase):
                 rtol=1e-4,
             )
             target = states(m.model, ids, 8)
+        from cpt import cpt_backward
+        from contextlib import nullcontext
+        from copy import deepcopy
+
+        cpt = deepcopy(m).requires_grad_(True)
+        cpt.no_sync = nullcontext
+        expected = cpt(ids, labels=ids, use_cache=False).loss
+        expected.backward()
+        grads = [v.grad.clone() for v in cpt.parameters()]
+        actual = cpt_backward(cpt, ids, 1)
+        torch.testing.assert_close(actual, expected.detach())
+        torch.testing.assert_close(
+            [v.grad for v in cpt.parameters()], grads, rtol=1e-4, atol=1e-5
+        )
         from train import geometry
 
         stats = geometry(m, m, ids)

@@ -11,6 +11,7 @@ export TRITON_CACHE_DIR="$ROOT/triton" UV_CACHE_DIR="$ROOT/uv"
 export NCCL_SHM_DISABLE=1 NCCL_P2P_LEVEL=SYS NCCL_CUMEM_ENABLE=0
 export PYTORCH_ALLOC_CONF=expandable_segments:True
 variant=vanilla
+entry=train.py
 mode=${1:-help}
 shift || true
 case "$mode" in
@@ -22,6 +23,13 @@ case "$mode" in
     "$BASE" -c 'import sysconfig;print(sysconfig.get_path("purelib"))' > "$site/rigga_torch.pth"
     "$PY" -c 'import torch, transformers, wandb, pyarrow.parquet, numpy; print(torch.__version__, transformers.__version__, pyarrow.__version__, numpy.__version__)'
     exec "$PY" -u prepare.py "$ROOT";;
+ d38)
+    bash run.sh d38-smoke "$@"
+    exec bash run.sh d38-train "$@";;
+ d38-smoke|d38-train)
+    entry=cpt.py
+    variant=cpt
+    if [[ "$mode" == d38-smoke ]]; then set -- --smoke "$@"; fi;;
  d37)
     export D37_START=$(date +%s)
     common=(--teacher-io --normalized --batch 256 --micro 8 --eval-every 25 --rolling-every 50 "$@")
@@ -48,7 +56,7 @@ case "$mode" in
  pilot) bash run.sh smoke && exec bash run.sh train "$@"; exit 1;;
  smoke) set -- --steps 2 --smoke "$@";;
  train) ;;
- *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|d37|probe'; exit 2;;
+ *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|d37|d38|probe'; exit 2;;
 esac
 test -s "$ROOT/test.npy" || { echo 'Run prepare first'; exit 1; }
 export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}
@@ -56,4 +64,4 @@ if [[ "$mode" == smoke ]]; then OL_ROOT="$ROOT" "$PY" train.py --check-imports; 
 IFS=, read -ra dev <<< "$CUDA_VISIBLE_DEVICES"
 out="$ROOT/runs/$variant-$mode-$(date +%Y%m%d-%H%M%S)"
 echo "$out"
-"$PY" -m torch.distributed.run --standalone --nproc-per-node="${#dev[@]}" train.py --root "$ROOT" --out "$out" "$@" 2>&1 | tee "$out.log"
+"$PY" -m torch.distributed.run --standalone --nproc-per-node="${#dev[@]}" "$entry" --root "$ROOT" --out "$out" "$@" 2>&1 | tee "$out.log"
