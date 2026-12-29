@@ -39,3 +39,16 @@ bash olmicro/run.sh d33
 D33 wykonuje smoke i 100 kroków z identycznym harmonogramem i próbkowaniem prefiksów. Jedyna zmiana celu to podzielenie każdego wektora ucznia i nauczyciela przez jego własny RMS w FP32 (minimum 1e-6) przed obliczeniem MSE. Gradient przechodzi przez normalizację ucznia. Rollouty mogą się różnić wraz ze zmianami wag. Sam trening bez smoke uruchamia tryb `normalized`.
 
 Podczas każdej ewaluacji na stałych oknach testowych mierzymy na wszystkich pozycjach RMS aktywacji, stosunek RMS ucznia do RMS nauczyciela, średni kosinus na token i surowe MSE. `geometry/radial_fraction` to suma kwadratów różnic długości wektorów podzielona przez sumę kwadratów odległości wektorów po tokenach i warstwach. Pozostałe wartości `geometry/*` są średnimi z warstw. Pomiary per warstwa trafiają do metrics.jsonl i w treningu także do W&B. Sonda zapisuje wyłącznie lokalny raport, nie modyfikuje wag.
+
+## D34 · Zamiana końcowej normalizacji i głowicy
+
+Po D33 uruchom `bash olmicro/run.sh d34`. Bez argumentu wybierany jest najnowszy zakończony krok 100 z przebiegów D33. Można wskazać katalog konkretnego eksportu jako dodatkowy argument. Sonda używa jednej karty (domyślnie GPU 0) i zapisuje lokalny raport `runs/d34-*/report.json`. Nie zmienia checkpointów.
+
+Kolejne litery oznaczają źródło backbone'u wraz z embeddingami, końcowego RMSNorm i LM head. S to student początkowy, D to D33, T to nauczyciel. Skrypt sprawdza identyczność wag normy i głowicy D33 ze studentem. Porównuje SSS, DSS i TTT z NLL w logu treningu, o ile dany krok miał ewaluację. Wartości bezwzględne różnic powyżej 0,001 wymagają sprawdzenia.
+
+- `teacher_readout_delta` = DTT − STT. Ujemny wynik oznacza, że po destylacji norma i głowica nauczyciela lepiej przewidują tokeny z reprezentacji ucznia.
+- `student_readout_delta` = DSS − SSS. Pokazuje zmianę przy oryginalnym wyjściu ucznia.
+- DST i DTS izolują zamianę samej głowicy i samej normy przy stałym D33.
+- `best_d33_minus_start` porównuje najniższe NLL czterech wariantów D33 z SSS. Jest to wybór na tej samej próbce, więc wymaga potwierdzenia na niezależnych danych.
+
+Ujemne DTT − STT nie gwarantuje przewagi nad SSS. Raport obejmuje również NLL dla każdego okna i podobieństwo kosinusowe odpowiadających sobie wierszy macierzy wag z pominięciem wektorów zerowych.

@@ -73,6 +73,33 @@ class Tests(unittest.TestCase):
         self.assertAlmostEqual(stats["geometry/rms_ratio"], 1.0)
         self.assertAlmostEqual(stats["geometry/cosine"], 1.0, places=5)
         self.assertEqual(stats["geometry/raw_mse"], 0.0)
+        from d34 import score, CASES, row_cosine, summarize
+        from copy import deepcopy
+
+        models = dict(S=m.eval(), D=deepcopy(m), T=deepcopy(m))
+        with torch.no_grad():
+            models["T"].model.norm.weight.mul_(2)
+            models["T"].lm_head.weight.neg_()
+            models["D"].model.embed_tokens.weight.neg_()
+            scores = score(models, ids)
+            for key in CASES:
+                hybrid = deepcopy(models[key[0]])
+                hybrid.model.norm = models[key[1]].model.norm
+                hybrid.lm_head = models[key[2]].lm_head
+                logits = hybrid(ids, use_cache=False).logits[:, :-1]
+                expected = torch.nn.functional.cross_entropy(
+                    logits.transpose(1, 2), ids[:, 1:], reduction="none"
+                ).mean(1)
+                torch.testing.assert_close(scores[key].float(), expected)
+            self.assertAlmostEqual(
+                row_cosine(m.lm_head.weight, models["T"].lm_head.weight)["mean"],
+                -1.0,
+                places=5,
+            )
+            self.assertAlmostEqual(
+                summarize(scores)["teacher_readout_delta"],
+                (scores["DTT"] - scores["STT"]).mean().item(),
+            )
         loss = Objective(m.model)(ids, mask, [0.5 * t for t in target])
         loss.backward()
         for name, p in m.model.named_parameters():
