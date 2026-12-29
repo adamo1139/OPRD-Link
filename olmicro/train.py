@@ -294,6 +294,22 @@ def load_transformers():
     return AutoModelForCausalLM
 
 
+def transplant(student, teacher):
+    # Reproduce TSTT exactly. D36 changed the table but kept student embed_norm.
+    for dest, src in (
+        (student.model.embed_tokens, teacher.model.embed_tokens),
+        (student.model.norm, teacher.model.norm),
+        (student.lm_head, teacher.lm_head),
+    ):
+        dest.load_state_dict(src.state_dict(), strict=True)
+        dest.requires_grad_(False)
+
+
+def finish_due(step, steps, remaining, mean_seconds):
+    # Reserve time for final validation, serialization and shutdown.
+    return step >= steps or remaining <= 90 + mean_seconds
+
+
 def main():
     AutoModelForCausalLM = load_transformers()
     if sys.argv[1:] == ["--check-imports"]:
@@ -314,6 +330,10 @@ def main():
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--normalized", action="store_true")
     p.add_argument("--from-d33")
+    p.add_argument("--teacher-io", action="store_true")
+    p.add_argument(
+        "--hours", type=float, default=0, help="Soft wall time budget, zero disables"
+    )
     p.add_argument("--micro", type=int)
     p.add_argument("--probe", type=Path)
     p.add_argument("--steps", type=int, default=100)
@@ -349,6 +369,18 @@ def main():
         a.micro = a.batch // world
     if a.micro < 1 or (a.from_d33 and (a.steps <= 100 or not a.normalized or a.probe)):
         p.error("Check microbatch or D33 continuation options")
+    if a.teacher_io and (a.from_d33 or a.probe or not a.normalized):
+        p.error("Teacher IO requires a fresh normalized run")
+    if not 0 <= a.hours < float("inf"):
+        p.error("Invalid time budget")
+    deadline = None
+    if a.hours and not a.smoke:
+        origin = (
+            float(os.environ.get("D37_START", time.time()))
+            if a.teacher_io
+            else time.time()
+        )
+        deadline = time.monotonic() + origin + a.hours * 3600 - time.time()
     source = d33_source(a) if a.from_d33 else None
     base = source["step"] if source else 0
     torch.cuda.set_device(local)
@@ -458,6 +490,10 @@ def main():
         )
         torch.cuda.manual_seed(a.seed + rank + 100000)
 
+    hybrid_start = None
+    if a.teacher_io:
+        transplant(student, teacher)
+
     def validation():
         metrics = geometry(student, teacher, test)
         if source:
@@ -467,6 +503,12 @@ def main():
             nll = scores["DSS"]
         else:
             nll = evaluate(student, test)
+        if a.teacher_io:
+            metrics["last_cosine"] = metrics["layer_15/cosine"]
+            metrics["hybrid_gap_closed_pct"] = gap_closed(
+                hybrid_start if hybrid_start is not None else nll, t, nll
+            )
+            metrics["delta_vs_student"] = nll - s
         return dict(eval_nll=nll, gap_closed_pct=gap_closed(s, t, nll), **metrics)
 
     student.lm_head.requires_grad_(False)
@@ -488,6 +530,11 @@ def main():
     prior = source["prompt_tokens"] if source else 0
     starts = prompt_starts(a, len(train), base, prior // a.prefix)[:, rank::world]
     initial = validation()
+    if a.teacher_io:
+        hybrid_start = initial["eval_nll"]
+        if not a.smoke and abs(hybrid_start - 8.015477989025662) > 0.001:
+            raise RuntimeError(f"D36 TSTT mismatch: {hybrid_start}")
+        initial["hybrid_initial_nll"] = hybrid_start
     if source and not a.smoke and abs(initial["eval_nll"] - source["eval_nll"]) > 0.001:
         raise RuntimeError(
             f"D33 NLL mismatch: {initial['eval_nll']} vs {source['eval_nll']}"
@@ -571,6 +618,20 @@ def main():
             rollout_tokens_per_second=a.batch * a.response / generation,
             valid_tokens_per_second=count / seconds,
         )
+        if deadline is not None:
+            now = time.monotonic()
+            mean_seconds = (now - start) / update
+            remaining = deadline - now
+            stop = torch.tensor(
+                int(finish_due(step, a.steps, remaining, mean_seconds)),
+                device=ids.device,
+            )
+            dist.broadcast(stop, src=0)
+            row["eta_hours_to_steps"] = mean_seconds * (a.steps - step) / 3600
+            row["budget_seconds_left"] = remaining
+            if stop.item() and step < a.steps:
+                row["time_limit_reached"] = True
+                a.steps = step  # Trigger regular final eval and standalone export on every rank.
         if update in (1, 5) or step == a.steps or step % a.eval_every == 0:
             row.update(validation())
         row["elapsed_seconds"] = time.monotonic() - start
@@ -586,6 +647,8 @@ def main():
             dist.broadcast_object_list(error, src=0)
             if error[0] is not None:
                 raise RuntimeError(f"Checkpoint failed at step {step}: {error[0]}")
+        if step == a.steps:
+            break
     if wb:
         wb.finish()
     dist.barrier()

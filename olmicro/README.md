@@ -80,3 +80,11 @@ Na rigga ze standardowym logowaniem HF uruchom z katalogu repozytorium
 ```
 
 Skrypt publikuje dwa publiczne modele RockTheBoat z D32 i D33. Po sprawdzeniu obu rewizji i lokalnych SHA-256 usuwa wagi oraz znaczniki kompletności tylko z obu step_00100. Zachowuje hf_verified.json, logi i rolling/step_00090. Ponowne uruchomienie D35 lub sond na D33 wymaga wtedy odtworzenia wag D33 i znacznika.
+
+## D37 · Wejście i wyjście nauczyciela od kroku 0
+
+`bash olmicro/run.sh d37` wykonuje dwukrokowy smoke test i zaczyna właściwy trening od oryginalnego studenta 20B ze świeżym AdamW. Kopiuje i zamraża embed_tokens, końcowy RMSNorm i lm_head nauczyciela 1000B. Tak jak w TSTT z D36 wejściowy embed_norm pochodzi od studenta. Uczy się razem z 15 blokami. Kontrola pełnego kroku 0 wymaga odtworzenia TSTT (NLL 8,01548 z tolerancją 0,001). D33 nie jest potrzebny.
+
+Cel to MSE po normalizacji RMS jak w D33. Batch globalny 256, mikrobatche po 8, LR 1e-5 po pięciu krokach rozgrzewki. Ewaluacja po 1, 5 i co 25 kroków oraz na końcu. gap_closed_pct odnosi się do oryginalnego studenta (SSS), hybrid_gap_closed_pct do TSTT. Ujemne delta_vs_student oznacza wynik lepszy od SSS.
+
+Domyślnie kończymy po 2000 krokach lub po około ośmiu godzinach od startu launchera. Ranga 0 rezerwuje 90 s i średni czas kroku na zakończenie, synchronizuje decyzję i uruchamia końcowy pomiar oraz zapis pod faktycznym numerem kroku. Jest to limit miękki. Opcja `--hours 0` wyłącza limit. Rolling co 50 kroków, osobny końcowy eksport HF, bez uploadu. Potrzeba ok. 3,3 GB na wagi i zapasu na logi.

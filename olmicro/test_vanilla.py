@@ -31,6 +31,13 @@ class Tests(unittest.TestCase):
             prompt_starts(a, 10000, 100, 6400), original[100:].reshape(2, 256)
         )
 
+    def test_budget(self):
+        from train import finish_due
+
+        self.assertFalse(finish_due(1500, 2000, 110, 14))
+        self.assertTrue(finish_due(1500, 2000, 100, 14))
+        self.assertTrue(finish_due(2000, 2000, 3000, 14))
+
     def test_gap(self):
         self.assertEqual(gap_closed(4, 2, 3), 50)
         self.assertEqual(gap_closed(4, 2, 5), -50)
@@ -138,6 +145,21 @@ class Tests(unittest.TestCase):
                 summarize(scores)["teacher_readout_delta"],
                 (scores["DTT"] - scores["STT"]).mean().item(),
             )
+        from train import transplant
+
+        fresh = deepcopy(m)
+        teacher = deepcopy(models["T"]).requires_grad_(False)
+        teacher.model.embed_norm.weight.zero_()
+        transplant(fresh, teacher)
+        torch.testing.assert_close(
+            score({"S": fresh}, ids, ("SSS",))["SSS"], swaps["TSTT"]
+        )
+        frozen = {"model.embed_tokens.weight", "model.norm.weight", "lm_head.weight"}
+        for k, param in fresh.named_parameters():
+            self.assertEqual(param.requires_grad, k not in frozen, k)
+            ref = dict((teacher if k in frozen else m).named_parameters())[k]
+            torch.testing.assert_close(param, ref)
+            self.assertNotEqual(param.data_ptr(), ref.data_ptr())
         from train import backward_batch, readout_nll
         from contextlib import nullcontext
         from unittest.mock import Mock
