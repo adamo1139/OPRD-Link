@@ -1,6 +1,7 @@
 """D49 pinned DataDecide Dolma 1.7 MHA pair and isolated data cache."""
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -11,8 +12,13 @@ from train import load_transformers
 
 DIRECTORY = "student"
 TOK = "30d71356c5ba154006df5bbb4a0583fc434525ceeb2f27a7d8a237ce5db26dc6"
-CONFIG = "168cc2df0af1439707d9316a3d8ebe09282583a3e94071ed35a016979e295651"
-STEP = 448 * 2048
+SMALL = os.environ.get("DD_SIZE", "300m") == "300m"
+CONFIG = (
+    "a0104f691ec7a7f6ccd3fb94aa55f4da01e5f5d74e38776825d1dcb3a81c67cd"
+    if SMALL
+    else "168cc2df0af1439707d9316a3d8ebe09282583a3e94071ed35a016979e295651"
+)
+STEP = (320 if SMALL else 448) * 2048
 
 
 def point(step, revision, sha):
@@ -24,19 +30,36 @@ def point(step, revision, sha):
     )
 
 
-LATE_PAIR = dict(
-    model="allenai/DataDecide-dolma1_7-530M",
-    tokens_per_step=STEP,
-    student=point(
-        48750,
-        "f6c4ebba179d09e8aaf4ccf48151886407c467d2",
-        "76d697999400969b976dbe7f66e310703fa21fad4a47b20973e81839e42531c8",
-    ),
-    teacher=point(
-        55000,
-        "e2c28d68d226204819bb80a514836a04e4b62ad1",
-        "43b726b63b49ffb77d40cbe1f48334a7317e35b63399f461588c977c94817a55",
-    ),
+LATE_PAIR = (
+    dict(
+        model="allenai/DataDecide-dolma1_7-300M",
+        tokens_per_step=STEP,
+        student=point(
+            42500,
+            "4f38541ca875919029e568702242c21b1916443a",
+            "47ba5e9bd18dceb4d1fb7ad8af518e4f5d7c7d3cc3d2ffb7882db2972812cd38",
+        ),
+        teacher=point(
+            45787,
+            "4b1b42ff7c5224a077c4f5624824dd7c8bbe98d7",
+            "b2d4cbab66bdccaaa346a844e26b5fbfd1f369221453f38a34559d1fb3ca5138",
+        ),
+    )
+    if SMALL
+    else dict(
+        model="allenai/DataDecide-dolma1_7-530M",
+        tokens_per_step=STEP,
+        student=point(
+            48750,
+            "f6c4ebba179d09e8aaf4ccf48151886407c467d2",
+            "76d697999400969b976dbe7f66e310703fa21fad4a47b20973e81839e42531c8",
+        ),
+        teacher=point(
+            55000,
+            "e2c28d68d226204819bb80a514836a04e4b62ad1",
+            "43b726b63b49ffb77d40cbe1f48334a7317e35b63399f461588c977c94817a55",
+        ),
+    )
 )
 
 

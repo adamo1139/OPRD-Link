@@ -14,8 +14,12 @@ import train
 
 class TestDataDecide(unittest.TestCase):
     def test_pair(self):
-        self.assertEqual(dd.LATE_PAIR["student"]["tokens"], 44728320000)
-        self.assertEqual(dd.LATE_PAIR["teacher"]["tokens"], 50462720000)
+        self.assertEqual(
+            dd.LATE_PAIR["student"]["tokens"], 27852800000 if dd.SMALL else 44728320000
+        )
+        self.assertEqual(
+            dd.LATE_PAIR["teacher"]["tokens"], 30006968320 if dd.SMALL else 50462720000
+        )
         for key in ("student", "teacher"):
             self.assertTrue(dd.LATE_PAIR[key]["branch"].endswith("-seed-default"))
 

@@ -138,6 +138,10 @@ def publish_export(api, folder, repo, card, message):
 
 def archive(api, root):
     verified = [publish(api, root, label) for label in RUNS]
+    clean_verified(root, verified)
+
+
+def clean_verified(root, verified):
     for weight, sha in verified:
         if weight.exists() and (weight.resolve() != weight or digest(weight) != sha):
             raise ValueError(f"Local file changed: {weight}")

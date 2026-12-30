@@ -14,6 +14,10 @@ variant=vanilla
 entry=train.py
 mode=${1:-help}
 shift || true
+export DD_SIZE=300m
+case "$mode" in
+ d49-530m|d49-530m-prepare) export DD_SIZE=530m; mode=${mode/-530m/};;
+esac
 case "$mode" in
  prepare)
     if [[ ! -x "$PY" ]]; then uv venv --python "$BASE" "$V"; fi
@@ -25,12 +29,12 @@ case "$mode" in
     exec "$PY" -u prepare.py "$ROOT";;
  d43-audit|d44-audit) set -- --experiment "${mode%-audit}" "$@"; entry=audit_grad.py; variant=grad;;
  d49-prepare)
-    exec "$PY" -u datadecide.py "$ROOT/datadecide-530m";;
+    exec "$PY" -u datadecide.py "$ROOT/datadecide-${DD_SIZE}";;
  d48|d49)
     if [[ "$mode" == d49 ]]; then
-        test -f "$ROOT/datadecide-530m/pair.json" || { echo "Run d49-prepare first"; exit 1; }
+        test -f "$ROOT/datadecide-${DD_SIZE}/pair.json" || { echo "Run d49-prepare first"; exit 1; }
         set -- --datadecide "$@"
-        ROOT="$ROOT/datadecide-530m"
+        ROOT="$ROOT/datadecide-${DD_SIZE}"
     fi
     export OL_ROOT="$ROOT" CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7} HF_HUB_OFFLINE=1
     IFS=, read -ra dev <<< "$CUDA_VISIBLE_DEVICES"

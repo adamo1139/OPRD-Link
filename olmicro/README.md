@@ -301,7 +301,22 @@ Best step includes step zero and is descriptive. Only final weights are
 saved. A failed training process is logged and the queue proceeds while
 there is enough disk space.
 
-### D49 — AI2 DataDecide 530M, Dolma 1.7, seed-default
+### Archive D48 separately on rigga
+
+From the repository root with HF write access to RockTheBoat, run
+
+```bash
+ROOT=/media/nvme_2tb/maked/olmicro_oprd
+HF_XET_CACHE="$ROOT/hf/xet" "$ROOT/.venv/bin/python" olmicro/archive_d48.py --publish-and-clean
+```
+
+This publishes the five step 200 exports from night-d48-20261230-024543
+to public RockTheBoat repositories. All five pinned revisions must verify
+before local weight files and completion markers are removed. Logs, reports,
+assets and hf_verified.json receipts remain. Rerun the same command after
+an interrupted upload.
+
+### D49 — AI2 DataDecide 300M, Dolma 1.7, seed-default
 
 Use the existing rigga environment. Run preparation and training separately
 from the repository root.
@@ -312,17 +327,17 @@ bash olmicro/run.sh d49
 ```
 
 Preparation verifies pinned SHA256 hashes from the
-[student](https://huggingface.co/allenai/DataDecide-dolma1_7-530M/tree/step48750-seed-default)
-and [teacher](https://huggingface.co/allenai/DataDecide-dolma1_7-530M/tree/step55000-seed-default).
-At 448 × 2048 tokens per update these represent 44,728,320,000 and
-50,462,720,000 tokens. The model uses 16 sequential pre-RMSNorm blocks,
+[student](https://huggingface.co/allenai/DataDecide-dolma1_7-300M/tree/step42500-seed-default)
+and [teacher](https://huggingface.co/allenai/DataDecide-dolma1_7-300M/tree/step45787-seed-default).
+At 320 × 2048 tokens per update these represent 27,852,800,000 and
+30,006,968,320 tokens. The model uses 16 sequential pre-RMSNorm blocks,
 16 Q/K/V heads, RoPE and SwiGLU. The converter splits fused QKV and
 up/gate tensors into native Transformers Llama layout and stores BF16
 weights. Only temporary downloaded FP32 copies are discarded. No remote
 model code runs. Use the included tokenizer.json with special tokens
 disabled and EOS 50279. The model has 50304 logits and 50280 token IDs.
 
-The separate datadecide-530m directory under OL_ROOT contains the pair,
+The separate datadecide-300m directory under OL_ROOT contains the pair,
 retokenized WikiText and the Dolma 3 mixture with D48 quotas. A fresh
 tokenization changes text boundaries. Compare paired changes within each
 experiment. Absolute token NLL across tokenizers is not directly comparable.
@@ -331,7 +346,11 @@ free after preparation. Keep the existing Olmicro files untouched.
 
 D49 fits new Link projections on 4096 training prompts, repeats the D48
 audit and merge baseline, then runs the five 200-step jobs in D48 order.
-See datadecide-530m/runs/night-d49-*/summary.json and each job's log.
+See datadecide-300m/runs/night-d49-*/summary.json and each job's log.
 The optional tracking project is datadecide-oprd. No time limit or uploads
 of checkpoint weights. D49 changes architecture, training corpus, model
 size, token budget and tokenizer, so it cannot isolate an MHA effect.
+
+
+The earlier 530M pair (44.73B and 50.46B tokens) remains available via
+`d49-530m-prepare` and `d49-530m` in its own datadecide-530m directory.
