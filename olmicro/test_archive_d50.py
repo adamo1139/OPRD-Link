@@ -36,6 +36,10 @@ class ArchiveTest(unittest.TestCase):
                     json.dumps(dict(step=steps, dolma_nll=2.36))
                 )
                 (folder / "checkpoint_complete").touch()
+                rolling = run / "rolling" / f"step_{steps - 50:05d}"
+                rolling.mkdir(parents=True)
+                (rolling / a.WEIGHT).write_bytes(b"rolling")
+                (rolling.parent / "latest").symlink_to(rolling.name)
                 w = folder / a.WEIGHT
                 w.write_bytes(label.encode())
                 weights.append((w, digest(w)))
@@ -54,5 +58,26 @@ class ArchiveTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "remote mismatch"):
                     a.archive(None, root)
                 self.assertTrue(all(w.exists() for w, _ in weights))
+                self.assertTrue(
+                    all(
+                        (w.parents[1] / "rolling/latest" / a.WEIGHT).is_file()
+                        for w, _ in weights
+                    )
+                )
+                # Simulate the prior script already cleaning one final.
+                old = weights[0][0]
+                old.unlink()
+                (old.parent / "checkpoint_complete").unlink()
+                (old.parent / "hf_verified.json").write_text("{}")
                 a.archive(None, root)
+                self.assertTrue(
+                    all(not (w.parents[1] / "rolling").exists() for w, _ in weights)
+                )
                 self.assertFalse(any(w.exists() for w, _ in weights))
+
+    def test_external_rolling(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "rolling").symlink_to(root)
+            with self.assertRaises(ValueError):
+                a.discard_rolling(root / "step_00200")

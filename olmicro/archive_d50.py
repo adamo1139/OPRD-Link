@@ -1,9 +1,10 @@
-"""Publish completed D49 and D50 final exports, retaining rolling saves and metrics."""
+"""Publish completed D49 and D50 final exports, discarding local rolling saves."""
 
 import argparse
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 from huggingface_hub import HfApi
 import datadecide as dd
@@ -41,6 +42,38 @@ def jobs(root):
             yield matches[0], "D50-" + mode, 200, f"datadecide_white_{mode}_head_norm"
 
 
+def discard_rolling(final):
+    rolling = final.parent / "rolling"
+    if rolling.resolve() != rolling:
+        raise ValueError(f"Unsafe rolling path {rolling}")
+    if not rolling.is_dir():
+        return
+    latest = rolling / "latest"
+    for folder in rolling.iterdir():
+        if not re.fullmatch(r"step_\d{5}", folder.name) or folder.name >= final.name:
+            continue
+        if folder.is_symlink() or not folder.is_dir():
+            raise ValueError(f"Unsafe rolling checkpoint {folder}")
+        # Only remove files produced by train.export for DataDecide.
+        files = list(folder.iterdir())
+        if any(
+            f.name
+            not in {WEIGHT, "checkpoint_complete", "tokenizer.json", "config.json"}
+            or f.is_symlink()
+            or not f.is_file()
+            for f in files
+        ):
+            raise ValueError(f"Unexpected rolling contents in {folder}")
+        if latest.is_symlink() and latest.readlink() == Path(folder.name):
+            latest.unlink()
+        for f in files:
+            f.unlink()
+        folder.rmdir()
+        print("Removed local rolling checkpoint", folder, flush=True)
+    if not any(rolling.iterdir()):
+        rolling.rmdir()
+
+
 def archive(api, root):
     if dd.SIZE != "300m" or root.name != "datadecide-300m":
         raise ValueError("Expected DataDecide 300M")
@@ -61,7 +94,8 @@ def archive(api, root):
             )
         ):
             raise ValueError(f"Unsafe export {folder}")
-        if not (folder / WEIGHT).exists():
+        receipt = folder / "hf_verified.json"
+        if not (folder / WEIGHT).exists() and not receipt.is_file():
             print("No local final weights", folder)
             continue
         cfg = read(run / "args.json")
@@ -72,7 +106,9 @@ def archive(api, root):
             or cfg["steps"] != steps
             or cfg["smoke"]
             or row["step"] != steps
-            or not (folder / "checkpoint_complete").is_file()
+            or (
+                not receipt.is_file() and not (folder / "checkpoint_complete").is_file()
+            )
         ):
             raise ValueError(f"Unexpected run {run}")
         card = f"""---
@@ -100,6 +136,9 @@ Batch {cfg["batch"]}, peak LR {cfg["lr"]:g}. Final held-out Dolma NLL
     print("Final exports", len(exports), flush=True)
     verified = [publish_export(api, *entry, hashes=assets) for entry in exports]
     clean_verified(root, verified)
+    for weight, _ in verified:
+        discard_rolling(weight.parent)
+    print(f"After rolling cleanup: {shutil.disk_usage(root).free / 2**30:.2f} GiB free")
 
 
 if __name__ == "__main__":

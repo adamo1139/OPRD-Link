@@ -481,8 +481,9 @@ Zero active steps means v0.5 used the Var objective throughout.
 Run `olmicro/archive_d50.py --publish-and-clean` using the Olmicro Python
 environment to publish the previous D49 and D50 final exports to public
 RockTheBoat repositories. All selected files are verified at pinned revisions
-before removing local final weights. Rolling weights, logs, calibration,
-the original student and the teacher remain local.
+before removing local final weights and discarding the corresponding rolling
+checkpoints without uploading them. Reruns verify existing HF receipts.
+Logs, calibration, the original student and the teacher remain local.
 
 Run `bash olmicro/run.sh d50-ablation` for three fresh 200-step runs in order.
 
