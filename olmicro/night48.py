@@ -122,7 +122,7 @@ def main():
             "--no-wandb",
         ):
             raise RuntimeError(f"Check {out}/calibration.log")
-        audit_flags = ["--run", str(calibration)]
+        audit_flags = ["--calibration-source", str(calibration)]
     if execute("audit", "d47.py", "--audit48", *audit_flags):
         raise RuntimeError(f"Check {out}/audit.log")
     report = read(out / "audit/report.json")

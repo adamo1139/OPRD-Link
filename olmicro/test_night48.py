@@ -61,9 +61,17 @@ class TestNight(unittest.TestCase):
                 self.assertIn("--datadecide", cmd)
                 return SimpleNamespace(returncode=0)
             if folder.name == "audit":
-                self.assertEqual("--run" in cmd, dd)
+                from torch.distributed.run import get_args_parser
+
+                parsed = get_args_parser().parse_args(cmd[3:])
+                self.assertEqual(
+                    parsed.training_script_args, cmd[cmd.index("d47.py") + 1 :]
+                )
+                self.assertEqual("--calibration-source" in cmd, dd)
                 if reuse:
-                    self.assertEqual(cmd[cmd.index("--run") + 1], str(source))
+                    self.assertEqual(
+                        cmd[cmd.index("--calibration-source") + 1], str(source)
+                    )
                 refs = {key: [1, 2] for key in ("student", "teacher", "merge", "ids")}
                 (folder / "references.json").write_text(json.dumps(refs))
                 keys = ["top16", *modes[:-1], "pca.attention"]

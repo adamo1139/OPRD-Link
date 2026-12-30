@@ -267,7 +267,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--run", type=Path)
+    parser.add_argument("--calibration-source", "--run", dest="run", type=Path)
     parser.add_argument("--windows", type=int, default=16)
     parser.add_argument("--tokens", type=int, default=256)
     parser.add_argument("--audit48", action="store_true")
