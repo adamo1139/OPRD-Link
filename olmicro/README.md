@@ -500,3 +500,27 @@ divided by the sum of both norms. grad_cosine measures their alignment.
 The balance calculation excludes embeddings, final norm parameters and
 head parameters. All remain trainable. This adds two backward traversals
 and two FP32 gradient reductions per step.
+
+### D51 Channels ablations on the D50-A pair
+
+Run `bash olmicro/run.sh d51-ablation` for eight independent 50-step runs
+on eight GPUs. Individual commands range from `d51-a` through `d51-h`.
+The original `d51` command still runs the checkpoint distance experiment.
+
+All variants reuse the D49 calibration and the first 3200 training prompts.
+They retain final norm supervision and 50 times head relation MSE, with
+all student parameters trainable. LR peaks at 2e-5 after 20 warmup steps.
+Only the final weights are saved. Allow about 6 GiB for eight exports.
+
+* A, B and C use one Channels signal each, respectively hidden, attention and FFN.
+* D applies Channels to the residual change across each block.
+* E keeps global cosine and log norm distance on all three original signals.
+* F keeps only grouped cosine on those signals.
+* G uses separate PCA bases and maps teacher vectors into student coordinates
+  with the transpose of the fitted orthogonal map. No edge scale is applied.
+* H replaces fitted permutations with four fixed random permutations per
+  signal and layer using a private generator seeded with 221.
+
+The queue writes summary.json after each run. It compares paired Dolma windows
+against D50-A at the common evaluation step 40, and against the original
+student and other ablations at step 50. Lower NLL is better.

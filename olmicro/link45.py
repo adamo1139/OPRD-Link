@@ -137,11 +137,13 @@ class Link(torch.nn.Module):
         d48_mode=None,
         d48_weight=1.0,
         d50_a=False,
+        ablation=None,
     ):
         super().__init__()
         self.d48_mode, self.d48_weight = d48_mode, d48_weight
         if d50_a and d48_mode != "channels":
             raise ValueError("D50-A requires Channels")
+        self.ablation = ablation
         self.d50_a = d50_a
         self.student = student
         student.offset = 0
@@ -165,7 +167,14 @@ class Link(torch.nn.Module):
                 target = last[b, pos + 1].float()
             states, aux, h, _ = capture(self.student, rows, device, extras=True)
             geom, stats = d48.geometry(
-                "channels", states, aux, ts, ta, self.left, self.right
+                "channels",
+                states,
+                aux,
+                ts,
+                ta,
+                self.left,
+                self.right,
+                ablation=self.ablation,
             )
             norm = d48.distance(h[b, pos + 1].float(), target, (), self.left["channel"])
             stats["final_norm_distance"] = norm.detach()

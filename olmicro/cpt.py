@@ -194,12 +194,27 @@ def main():
         "--white-geometry",
         choices=["v03", "v04", "v04-var", "v04-cov", "output", "v05", "v05-balanced"],
     )
+    p.add_argument("--channel-ablation")
     p.add_argument("--d51", action="store_true")
     p.add_argument("--adapter")
     p.add_argument("--geometry-weight", type=float, default=1.0)
     p.add_argument("--datadecide", action="store_true")
     p.add_argument("--calibrate-only", action="store_true")
     a = p.parse_args()
+    if a.channel_ablation:
+        import d48
+
+        if not (
+            a.channel_ablation in d48.ABLATIONS
+            and a.d50_a
+            and a.sequences == 3200
+            and a.calibration == 4096
+            and datadecide.SIZE == "300m"
+            and not a.smoke
+        ):
+            p.error(
+                "Expected D51 ablation with D50-A calibration, 3200 sequences and the original pair"
+            )
     if a.white_geometry:
         if not (
             a.datadecide
@@ -333,7 +348,9 @@ def main():
             or a.batch != world * a.micro
             or a.sequences % a.batch
             or a.calibration % world
-            or not world <= a.calibration <= a.sequences
+            or not world
+            <= a.calibration
+            <= (4096 if a.channel_ablation else a.sequences)
             or not 0 <= a.flex_alpha < float("inf")
         ):
             p.error(
@@ -434,6 +451,8 @@ def main():
             if a.full_link_source
             else "d51_channels_head_norm"
             if a.d51
+            else "d51_ablation_" + a.channel_ablation
+            if a.channel_ablation
             else "d50_a_channels_head_norm"
             if a.d50_a
             else ("d49_" if a.datadecide else "d48_") + a.d48
@@ -599,6 +618,10 @@ def main():
             (a.out / "prompt_ids.json").write_text(json.dumps(offsets.tolist()))
         if source_run:
             prior = json.loads((previous / "prompt_ids.json").read_text())
+            if a.channel_ablation:
+                if len(prior) < a.sequences:
+                    raise ValueError("Incomplete D49 prompt list")
+                prior = prior[: a.sequences]
             if offsets[: len(prior)].tolist() != prior:
                 raise ValueError("D49 training prompts changed")
         if a.white_geometry:
@@ -617,6 +640,8 @@ def main():
                 a.d48,
                 a.geometry_weight,
                 d50_a=channels_head_norm,
+                ablation=a.channel_ablation,
+                seed=a.seed,
             )
             expected = a.adapter_sha256 if source_run else os.environ["D48_SHA"]
             if any(

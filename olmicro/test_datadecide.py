@@ -210,6 +210,38 @@ class TestDataDecide(unittest.TestCase):
                     name,
                 )
             self.assertTrue(all(p.grad is None for p in t.parameters()))
+            base = stats["link_loss"]
+            distances = {}
+            for mode in d48.ABLATIONS:
+                if mode == "random":
+                    rng = torch.random.get_rng_state()
+                    d48.random_groups(left, 221)
+                    torch.testing.assert_close(rng, torch.random.get_rng_state())
+                s.zero_grad(set_to_none=True)
+                kd = link45.Link(
+                    s,
+                    left,
+                    right,
+                    vocab,
+                    opts,
+                    d48_mode="channels",
+                    d50_a=True,
+                    ablation=mode,
+                )
+                loss, stats = kd(t, ids, mask, top, 221)
+                distances[mode] = stats["link_loss"]
+                loss.backward()
+                for name, p in s.named_parameters():
+                    self.assertTrue(
+                        p.grad is not None
+                        and torch.isfinite(p.grad).all()
+                        and p.grad.abs().sum() > 0,
+                        (mode, name),
+                    )
+            torch.testing.assert_close(distances["global"] + distances["local"], base)
+            torch.testing.assert_close(sum(distances[k] for k in d48.SIGNALS) / 3, base)
+            self.assertNotEqual(distances["procrustes"].item(), base.item())
+            self.assertNotEqual(distances["random"].item(), base.item())
             import white_dd
             import link_v3
 
