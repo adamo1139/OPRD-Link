@@ -374,8 +374,10 @@ Channels + final norm distance + 50 × head relation MSE. Student top-16
 indices select active head rows. There is no KL, CE or embedding relation loss.
 D49 control included both head and embedding relations alongside top-16 KL.
 
-Use 1000 updates at batch 64, seed 221, peak LR 5e-6, prefix 128 and
+Use 1000 updates at batch 64 and seed 221. LR rises linearly from 1e-6
+at step 1 to 2e-5 at step 20 and stays there. Use a 128-token prefix and
 up to 256 generated tokens. Score Dolma and WikiText at steps 0, 1, 5 and
-every 20 updates. Compare step 200 with D49 at equal update count.
+every 20 updates. D49 used a different LR and warmup, so a comparison at step 200
+combines objective and schedule changes.
 Keep one rolling export every 50 updates and the final step_01000.
 Exports contain model weights and inference assets only.

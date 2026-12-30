@@ -13,6 +13,14 @@ import train
 
 
 class TestDataDecide(unittest.TestCase):
+    def test_schedule(self):
+        from cpt import scheduled_lr
+
+        for step, expected in [(1, 1e-6), (10, 1e-5), (20, 2e-5), (1000, 2e-5)]:
+            self.assertAlmostEqual(scheduled_lr(2e-5, step, 20), expected, places=14)
+        self.assertAlmostEqual(scheduled_lr(5e-6, 1, 5), 1e-6)
+        self.assertEqual(scheduled_lr(5e-6, 1, 0), 5e-6)
+
     def test_pair(self):
         self.assertEqual(
             dd.LATE_PAIR["student"]["tokens"], 27852800000 if dd.SMALL else 44728320000

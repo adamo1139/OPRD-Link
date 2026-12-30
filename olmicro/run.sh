@@ -37,7 +37,7 @@ case "$mode" in
     entry=cpt.py
     variant=channels
     set -- --datadecide --late-student --link45 --d48 channels --d50-a "$previous" \
-        --batch 64 --micro 8 --lr 5e-6 --seed 221 --sequences 64000 --calibration 4096 \
+        --batch 64 --micro 8 --lr 2e-5 --seed 221 --sequences 64000 --calibration 4096 \
         --eval-every 20 --rolling-every 50;;
  d48|d49)
     if [[ "$mode" == d49 ]]; then

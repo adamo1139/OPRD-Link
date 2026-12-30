@@ -150,6 +150,10 @@ def mix_gradients(params, masters, rd, share):
     )
 
 
+def scheduled_lr(peak, step, warmup_steps):
+    return peak * min(step / warmup_steps, 1) if warmup_steps else peak
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--offline-rd", action="store_true")
@@ -222,6 +226,7 @@ def main():
     if a.delta_map and (a.flex_kd or not 0 <= a.delta_alpha < float("inf")):
         p.error("Invalid Delta CKA options")
     logit_kd = a.flex_kd or bool(a.delta_map)
+    a.warmup_steps = 20 if a.d50_a else (0 if logit_kd else 5)
     if a.link45 and (
         logit_kd
         or a.offline_rd
@@ -323,7 +328,6 @@ def main():
                             "micro",
                             "prefix",
                             "response",
-                            "lr",
                             "calibration",
                         )
                     )
@@ -684,7 +688,7 @@ def main():
                 m.grad = x.grad.float()
             dist.all_reduce(loss)
         norm = torch.nn.utils.clip_grad_norm_(masters, 1.0, error_if_nonfinite=True)
-        opt.param_groups[0]["lr"] = lr = a.lr if logit_kd else a.lr * min(step / 5, 1)
+        opt.param_groups[0]["lr"] = lr = scheduled_lr(a.lr, step, a.warmup_steps)
         opt.step()
         opt.zero_grad(set_to_none=True)
         if outer:
