@@ -107,11 +107,44 @@ def curriculum(pred, terms, share):
     return torch.where(active, 1 - share, 1.0) * var + weight * cov, weight.mean()
 
 
+def next_share(history, baseline):
+    if len(history) < 50 or not baseline:
+        return 0.0
+    ratio = sum(history) / len(history) / baseline
+    return 0.75 * min(1.0, max(0.0, (0.90 - ratio) / 0.20))
+
+
+def block_balance(layers, geometry, final, balanced):
+    """Measure separate gradients of local sums after summing across ranks."""
+    params = tuple(layers.parameters())
+
+    def grad(term):
+        grads = torch.autograd.grad(term, params, retain_graph=True)
+        flat = torch.cat([g.detach().reshape(-1) for g in grads]).float()
+        if dist.is_initialized():
+            dist.all_reduce(flat)
+        return flat
+
+    g, f = grad(geometry), grad(final)
+    ng, nf = g.norm(), f.norm()
+    weight = torch.ones_like(ng)
+    if balanced:
+        weight = torch.where((ng > 0) & (nf > 0), nf / ng.clamp_min(1e-20), weight)
+    return weight, dict(
+        geometry_weight=weight,
+        grad_share_geometry=weight * ng / (weight * ng + nf).clamp_min(1e-20),
+        grad_cosine=torch.dot(g, f) / (ng * nf).clamp_min(1e-20),
+        geometry_grad_sum_norm=ng,
+        final_grad_sum_norm=nf,
+    )
+
+
 class White(link45.Link):
     def __init__(self, *args, version, **kwargs):
         super().__init__(*args, **kwargs)
         self.version = version
         self.history = deque(maxlen=50)
+        self.baseline = None
         self.active_steps = 0
         self.first_active = None
 
@@ -122,6 +155,10 @@ class White(link45.Link):
             if self.first_active is None:
                 self.first_active = step
         self.history.append(extra["geo_var"])
+        if step == 20:
+            self.baseline = sum(self.history) / len(self.history)
+        if self.baseline:
+            extra["initial_var_mean"] = self.baseline
         extra.update(
             var_mean=sum(self.history) / len(self.history),
             cov_active_steps=self.active_steps,
@@ -154,8 +191,10 @@ class White(link45.Link):
             loss = terms["geo_var"]
         elif self.version == "v04-cov":
             loss = terms["geo_cov"]
-        elif self.version == "v05":
-            share = link_v4.next_share(self.history)
+        elif self.version == "output":
+            loss = pred.new_zeros(())
+        elif self.version in ("v05", "v05-balanced"):
+            share = next_share(self.history, self.baseline)
             loss, weight = curriculum(pred, terms, share)
             schedule = dict(
                 secondary_target=pred.new_tensor(share),
@@ -171,9 +210,19 @@ class White(link45.Link):
         stats = {k: v.detach().mean() * n for k, v in terms.items()}
         norm = d48.distance(h[b, pos].float(), target_norm, (), 8)
         stats["final_norm_distance"] = norm.detach()
-        objective, stats = self.finish(
-            teacher, mask, loss.mean() * n, norm, stats, {"head": head}
-        )
+        geom = loss.mean() * n
+        if self.version in ("v05", "v05-balanced"):
+            weight, diagnostic = block_balance(
+                self.student.model.layers, geom, norm, self.version == "v05-balanced"
+            )
+            geom = weight * geom
+            schedule.update(diagnostic)
+        objective, stats = self.finish(teacher, mask, geom, norm, stats, {"head": head})
+        if "geometry_weight" in schedule:
+            for name in ("geometry", "final"):
+                schedule[name + "_grad_norm"] = (
+                    schedule.pop(name + "_grad_sum_norm") / stats["response_tokens"]
+                )
         stats.update(schedule)
         return objective, stats
 

@@ -86,12 +86,12 @@ Review the custom model code before enabling `trust_remote_code`.
     return publish_export(api, folder, repo, card, f"Archive {label} step 100")
 
 
-def publish_export(api, folder, repo, card, message):
+def publish_export(api, folder, repo, card, message, *, hashes=None):
     weight = folder / WEIGHT
     marker = folder / "checkpoint_complete"
     receipt = folder / "hf_verified.json"
     files = {"README.md": card.encode(), WEIGHT: weight}
-    for path, sha in HASHES.items():
+    for path, sha in (HASHES if hashes is None else hashes).items():
         if path.startswith("student/") and Path(path).name != WEIGHT:
             f = folder / Path(path).name
             if f.is_symlink() or digest(f) != sha:

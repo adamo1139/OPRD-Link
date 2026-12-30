@@ -191,7 +191,8 @@ def main():
         "--full-link-source", type=Path, help="Reuse D49 audit for full Link v0.2"
     )
     p.add_argument(
-        "--white-geometry", choices=["v03", "v04", "v04-var", "v04-cov", "v05"]
+        "--white-geometry",
+        choices=["v03", "v04", "v04-var", "v04-cov", "output", "v05", "v05-balanced"],
     )
     p.add_argument("--d51", action="store_true")
     p.add_argument("--adapter")
@@ -460,6 +461,8 @@ def main():
                 embedding_weight=0,
                 top16_weight=0,
                 local_backward=a.white_geometry == "v03",
+                relative_cov_schedule=a.white_geometry in ("v05", "v05-balanced"),
+                balance_blocks=a.white_geometry == "v05-balanced",
             )
         if channels_head_norm:
             meta["link_options"] = dict(
@@ -719,7 +722,7 @@ def main():
             dist.all_reduce(values)
             loss = values[0]
             extra.update(zip(info, (values[1:] / world).tolist(), strict=True))
-            if a.white_geometry == "v05":
+            if a.white_geometry in ("v05", "v05-balanced"):
                 adapter.record_var(extra, step)
             del objective, info
         elif logit_kd:
@@ -821,7 +824,7 @@ def main():
                 save_step(student, a, step)
             dist.barrier()
     if a.white_geometry and rank == 0:
-        if a.white_geometry == "v05":
+        if a.white_geometry in ("v05", "v05-balanced"):
             report = dict(
                 first_active=adapter.first_active, active_steps=adapter.active_steps
             )

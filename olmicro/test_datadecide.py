@@ -226,23 +226,43 @@ class TestDataDecide(unittest.TestCase):
             path = root / "white.pt"
             torch.save(data, path)
             sides = [link_v3.load(path, k, "cpu") for k in ("student", "teacher")]
-            for version in ("v03", "v04", "v04-var", "v04-cov", "v05"):
+            for version in (
+                "v03",
+                "v04",
+                "v04-var",
+                "v04-cov",
+                "output",
+                "v05",
+                "v05-balanced",
+            ):
                 s.zero_grad(set_to_none=True)
                 net = white_dd.White(s, *sides, vocab, opts, version=version)
                 loss, stats = net(t, ids, mask, top, 221)
                 self.assertEqual(stats["response_tokens"].item(), mask.sum().item())
-                if version == "v05":
+                if version in ("v05", "v05-balanced"):
                     self.assertEqual(stats["secondary_target"].item(), 0)
-                    torch.testing.assert_close(stats["link_loss"], stats["geo_var"])
+                    torch.testing.assert_close(
+                        stats["link_loss"], stats["geo_var"] * stats["geometry_weight"]
+                    )
                     for i in range(50):
-                        net.record_var(dict(geo_var=0.025, cov_weight=0.0), i + 1)
+                        net.record_var(
+                            dict(geo_var=6e-5 if i < 20 else 4e-5, cov_weight=0.0),
+                            i + 1,
+                        )
                     loss, stats = net(t, ids, mask, top, 221)
                     self.assertAlmostEqual(stats["secondary_target"].item(), 0.375)
                     net.record_var({k: v.item() for k, v in stats.items()}, 51)
                     self.assertEqual((net.first_active, net.active_steps), (51, 1))
                     geo = stats["link_loss"]
+                    if version == "v05-balanced":
+                        self.assertAlmostEqual(
+                            stats["grad_share_geometry"].item(), 0.5, places=5
+                        )
+                    else:
+                        self.assertEqual(stats["geometry_weight"].item(), 1)
                 else:
                     geo = {
+                        "output": 0,
                         "v03": stats["white_conditional_mse"],
                         "v04": stats["geo_corr"]
                         + 0.1 * (stats["geo_var"] + stats["geo_cov"]),

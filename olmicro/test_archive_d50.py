@@ -1,0 +1,58 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+import archive_d50 as a
+from prepare import digest
+
+
+class ArchiveTest(unittest.TestCase):
+    def test_batch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / "datadecide-300m"
+            runs = root / "runs"
+            for mode in ("v03", "v04", "v04-var", "v04-cov"):
+                path = runs / f"white-d50-{mode}-20261230-195628"
+                (path / "step_00200").mkdir(parents=True)
+                path.with_suffix(".log").touch()
+            weights = []
+            for run, label, steps, objective in a.jobs(root):
+                folder = run / f"step_{steps:05d}"
+                folder.mkdir(parents=True, exist_ok=True)
+                (run / "args.json").write_text(
+                    json.dumps(
+                        dict(
+                            pair=a.dd.LATE_PAIR,
+                            objective=objective,
+                            steps=steps,
+                            smoke=False,
+                            batch=64,
+                            lr=2e-5,
+                        )
+                    )
+                )
+                (run / "metrics.jsonl").write_text(
+                    json.dumps(dict(step=steps, dolma_nll=2.36))
+                )
+                (folder / "checkpoint_complete").touch()
+                w = folder / a.WEIGHT
+                w.write_bytes(label.encode())
+                weights.append((w, digest(w)))
+            self.assertEqual(len(weights), 11)
+            hashes = {"teacher/config.json": "a", "teacher/tokenizer.json": "b"}
+            with (
+                patch.object(a.dd, "verified", return_value=hashes),
+                patch.object(
+                    a,
+                    "publish_export",
+                    side_effect=weights[:-1]
+                    + [ValueError("remote mismatch")]
+                    + weights,
+                ),
+            ):
+                with self.assertRaisesRegex(ValueError, "remote mismatch"):
+                    a.archive(None, root)
+                self.assertTrue(all(w.exists() for w, _ in weights))
+                a.archive(None, root)
+                self.assertFalse(any(w.exists() for w, _ in weights))

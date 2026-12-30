@@ -462,7 +462,8 @@ backpropagation, final norm and head terms. Only the block loss changes.
 * Cov compares covariance matrices normalized by their respective traces.
 * v0.5 starts with Var. After 50 complete steps, the preceding 50 global
   token-weighted Var values determine the next Cov fraction. It rises
-  linearly from zero at 0.030 to 0.75 at 0.020 and can decrease again.
+  linearly from zero at 90% of the first 20 steps’ mean to 0.75 at 70%
+  and can decrease again.
 
 The DataDecide adaptation balances gradient norms at each block's anchor
 projection across ranks. For fraction f, Var receives weight (1-f) and
@@ -473,3 +474,28 @@ The logged secondary_target is the requested projection gradient fraction,
 cov_weight is the mean coefficient, and var_mean includes the current
 step. Check cov_activation.json for the first active step and active count.
 Zero active steps means v0.5 used the Var objective throughout.
+
+
+### D50 output and adaptive geometry comparison
+
+Run `olmicro/archive_d50.py --publish-and-clean` using the Olmicro Python
+environment to publish the previous D49 and D50 final exports to public
+RockTheBoat repositories. All selected files are verified at pinned revisions
+before removing local final weights. Rolling weights, logs, calibration,
+the original student and the teacher remain local.
+
+Run `bash olmicro/run.sh d50-ablation` for three fresh 200-step runs in order.
+
+* `d50-output` uses final RMSNorm distance and 50 times head relation MSE.
+  Block geometry is logged for comparison with zero weight.
+* `d50-v05` adds adaptive Var and Cov with unit geometry weight.
+* `d50-v05-balanced` rescales that geometry term by the detached ratio
+  of final to geometry gradient norms on all decoder block parameters.
+  Zero norms fall back to unit weight.
+
+Both v0.5 runs measure the two gradients separately across ranks before
+clipping. The logged grad_share_geometry uses the weighted geometry norm
+divided by the sum of both norms. grad_cosine measures their alignment.
+The balance calculation excludes embeddings, final norm parameters and
+head parameters. All remain trainable. This adds two backward traversals
+and two FP32 gradient reductions per step.
