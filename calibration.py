@@ -247,6 +247,7 @@ def calibrate(student, teacher, fit, val, identity, args, *, signals=SIGNALS, pa
         reliable = (cos - null - std).clamp_min(0)
         gap = reliable * (1 - cos).clamp_min(0)
         cost = 1 - cos - args.gap_weight * gap
+        print(f"Transport {q}: epsilon={args.epsilon}, cost range [{cost.min():.5g}, {cost.max():.5g}]", flush=True)
         plan = sinkhorn(cost, args.epsilon)
         link[q]["plan"] = plan
         report[q] = dict(

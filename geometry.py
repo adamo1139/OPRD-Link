@@ -36,7 +36,34 @@ def sinkhorn(cost, epsilon, tol=1e-7):
             plan = (k + u[:, None] + v).exp() / n
             if (plan.sum(1) - 1 / m).abs().max() < tol:
                 return plan.float()
-    raise ValueError("Sinkhorn did not converge, increase --epsilon")
+    # Nearly diagonal kernels can stall under alternating normalization.
+    # Refine the same dual at fixed epsilon. Column normalization is exact
+    # by construction. The remaining gradient is the row marginal error.
+    print("Sinkhorn: refining dual at fixed epsilon", epsilon, flush=True)
+    eye = torch.eye(m, dtype=k.dtype)
+    for _ in range(100):
+        plan = (k + u[:, None]).softmax(0) / n
+        rows = plan.sum(1)
+        grad = rows - 1 / m
+        if grad.abs().max() < tol and (plan.sum(0) - 1 / n).abs().max() < tol:
+            return plan.float()
+        # The dual has a constant shift freedom. Damping only affects the
+        # search direction, never the kernel or the convergence test.
+        hessian = torch.diag(rows) - n * (plan @ plan.T)
+        direction = torch.linalg.solve(hessian + 1e-12 * eye, grad)
+        direction -= direction.mean()
+        step = min(1.0, 10.0 / max(1.0, direction.abs().max().item()))
+        log_probs = (k + u[:, None]).log_softmax(0)
+        for _ in range(32):
+            trial = u - step * direction
+            delta = (log_probs - step * direction[:, None]).logsumexp(0).mean() + step * direction.mean()
+            if delta <= -1e-4 * step * grad.dot(direction):
+                u = trial
+                break
+            step *= 0.5
+        else:
+            break
+    raise ValueError(f"Transport failed at epsilon={epsilon}, max row error={grad.abs().max().item():.3g}")
 
 
 def procrustes(cross, energy_s, energy_t):

@@ -64,6 +64,17 @@ class LinkTest(unittest.TestCase):
         torch.testing.assert_close(p.sum(0), torch.full((40,), 1 / 40))
         torch.testing.assert_close(p.sum(1), torch.full((16,), 1 / 16))
 
+    def test_nearly_diagonal_transport(self):
+        cost = 1 - torch.eye(15, dtype=torch.float64)
+        cost[0, 1] = 0.4
+        plan = sinkhorn(cost, 0.05)
+        for axis in (0, 1):
+            self.assertLess((plan.double().sum(axis) - 1 / 15).abs().max(), 1e-7)
+        # Diagonal scaling preserves cross ratios of the original kernel.
+        logp = plan.double().log()
+        cross = logp[0, 0] + logp[1, 1] - logp[0, 1] - logp[1, 0]
+        self.assertAlmostEqual(cross.item(), 1.4 / 0.05, places=5)
+
     def test_loss_and_vjp(self):
         z = torch.randn(5, 8, requires_grad=True)
         targets = torch.randn(3, 5, 8)

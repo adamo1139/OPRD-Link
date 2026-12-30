@@ -65,7 +65,7 @@ def prepare(student, teacher, windows, a, rank, world):
     for idx, part in enumerate(windows[: a.calibration][rank::world].split(32)):
         if rank == 0:
             print(
-                "D45 calibration rollouts",
+                "Link calibration rollouts",
                 idx * 32 * world,
                 "/",
                 a.calibration,
@@ -91,7 +91,7 @@ def prepare(student, teacher, windows, a, rank, world):
         del link
         (a.out / "plans.json").write_text(json.dumps(report, allow_nan=False))
         print(
-            "D45 weighted cosines",
+            "Link weighted cosines",
             {k: report[k]["weighted_cos"] for k in SIGNALS},
             flush=True,
         )
