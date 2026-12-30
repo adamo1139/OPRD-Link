@@ -35,14 +35,20 @@ case "$mode" in
     IFS=, read -ra dev <<< "$CUDA_VISIBLE_DEVICES"
     [[ ${#dev[@]} == 8 ]] || { echo "D51 requires eight GPUs"; exit 1; }
     exec flock -n "$ROOT/.d51.lock" "$PY" -u d51.py;;
- d50-a)
+ d50-a|d50-link)
     ROOT="$ROOT/datadecide-300m"
     previous=${1:-"$ROOT/runs/night-d49-20261230-142029"}
     test -s "$previous/audit/report.json" || { echo "Missing D49 audit in $previous"; exit 1; }
     entry=cpt.py
-    variant=channels
-    set -- --datadecide --late-student --link45 --d48 channels --d50-a "$previous" \
-        --batch 64 --micro 8 --lr 2e-5 --seed 221 --sequences 64000 --calibration 4096 \
+    if [[ "$mode" == d50-link ]]; then
+        variant=full
+        set -- --full-link-source "$previous" --sequences 12800
+    else
+        variant=channels
+        set -- --d48 channels --d50-a "$previous" --sequences 64000
+    fi
+    set -- --datadecide --late-student --link45 "$@" \
+        --batch 64 --micro 8 --lr 2e-5 --seed 221 --calibration 4096 \
         --eval-every 20 --rolling-every 50;;
  d48|d49)
     if [[ "$mode" == d49 ]]; then
@@ -157,7 +163,7 @@ PYBENCH
  pilot) bash run.sh smoke && exec bash run.sh train "$@"; exit 1;;
  smoke) set -- --steps 2 --smoke "$@";;
  train) ;;
- *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|d37|d38|d39|d40|d42|d43|d43-audit|d44|d44-audit|d45|d46-baseline|d46|d47|d48|d49-prepare|d49|d50-a|d51|dolma-eval|diloco|bench-diloco|probe'; exit 2;;
+ *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|d37|d38|d39|d40|d42|d43|d43-audit|d44|d44-audit|d45|d46-baseline|d46|d47|d48|d49-prepare|d49|d50-a|d50-link|d51|dolma-eval|diloco|bench-diloco|probe'; exit 2;;
 esac
 test -s "$ROOT/test.npy" || { echo 'Run prepare first'; exit 1; }
 export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}

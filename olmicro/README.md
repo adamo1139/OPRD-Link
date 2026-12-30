@@ -409,3 +409,20 @@ or explicit rotation of the student vectors. The final RMSNorm and head
 losses remain active. Compare each job with D50-A at step 200 (30.03%
 of the Dolma gap closed). Each summary is in
 `datadecide-300m-*/runs/night-d51-*/summary.json`.
+
+### D50-Link — full OPRD-Link v0.2 on the D50-A starting pair
+
+Run `bash olmicro/run.sh d50-link` for one 200-update job. It uses the
+same D49 audit and adapter as D50-A and starts from the original 27.853B
+student. It does not launch D51. Keep both the audit and its calibration
+directory. The launcher checks the model pair, adapter hash, prompts and
+held-out windows. Batch 64, seed 221, LR 2e-5 with 20 warmup updates,
+eval every 20, rolling every 50 and final export at step 200.
+
+The D45/D46 objective compares hidden states (8), attention outputs (6)
+and local FFN outputs (25) using separate PCA bases, teacher-to-student
+Procrustes alignment, scale, channel permutations and Sinkhorn transport.
+It adds top-16 reverse KL and embedding and head relations (50 each).
+D50-A supervised the final norm directly. Here KL supplies its gradient.
+Compare against D50-A at step 200 as a full recipe change. The comparison
+cannot isolate the effect of rotations.

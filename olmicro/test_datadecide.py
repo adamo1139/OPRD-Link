@@ -119,6 +119,34 @@ class TestDataDecide(unittest.TestCase):
                 for k in ("student", "teacher")
             ]
             vocab = list(range(125))
+            # The full Link loader selects hidden, attention and FFN only.
+            full_left, full_right = [
+                link45.load_link(path, k, "cpu", components=True)
+                for k in ("student", "teacher")
+            ]
+            full = link45.Link(s, full_left, full_right, vocab, opts)
+            loss, stats = full(t, ids, mask, top, 221)
+            torch.testing.assert_close(
+                loss.detach(),
+                stats["top16_kl"]
+                + sum(stats[k + "_weighted"] for k in ("hidden", "attention", "ffn"))
+                + 50 * (stats["embedding_mse"] + stats["head_mse"]),
+            )
+            loss.backward()
+            for name, p in s.named_parameters():
+                self.assertTrue(
+                    p.grad is not None
+                    and torch.isfinite(p.grad).all()
+                    and p.grad.abs().sum() > 0,
+                    name,
+                )
+            self.assertTrue(all(p.grad is None for p in t.parameters()))
+            s.zero_grad(set_to_none=True)
+            full_left["attention"]["rotation"].neg_()
+            _, rotated = full(t, ids, mask, top, 221)
+            self.assertNotEqual(
+                stats["attention_weighted"].item(), rotated["attention_weighted"].item()
+            )
             audit = d47.probe(s, t, ids[0], left, right, vocab, opts, True)
             for mode in d48.MODES:
                 if mode != "control":
