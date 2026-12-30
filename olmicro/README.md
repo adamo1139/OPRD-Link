@@ -224,3 +224,33 @@ The original student and D45 weights are untouched. Periodic and final Dolma
 evaluations use the D45 holdout. Inspect absolute paired NLL differences
 and SE first, since the initial gap may be close to zero. The final report
 compares only this pair and D46, without loading D40 or D41.
+
+### D47 — frozen Link and residual updates
+
+Run `bash olmicro/run.sh d47` after D46 calibration. This reads the latest
+`link-d46-train-*/components.pt` or the D46 directory supplied with
+`--run /absolute/path`. No updates, rollouts or new model files. By default
+each GPU takes independent windows from the same 16 held-out Dolma windows
+(`--windows 16 --tokens 256`, first 256 predictions per window). These
+short prefixes are a diagnostic sample and the NLL is not directly
+comparable with full-window evaluation.
+
+Each row evaluates the same text along the straight weight segment from
+student (0) to teacher (1), with BF16 parameters and fixed D46 calibration.
+Raw MSE and delta U-CKA loss (1 minus similarity) compare corresponding
+layers directly. Delta is block output minus input before final normalization.
+The diag rows retain the adapter and give each same-index pair mass 1/L.
+The link rows use all calibrated transport edges. Link FFN uses detached
+local inputs as in D46. Raw FFN propagates through earlier layers. The d46
+row includes top-16 reverse KL, hidden, attention, local FFN and endpoint
+relations, excluding delta. Top-16 support and vocabulary samples are
+fixed per window at the student endpoint.
+
+The table reports mean per-window cosines at the student. Positive cosCE
+means agreement with next-token CE gradients. Positive cosStep means
+descent points toward teacher weights. norm@T measures the gradient at
+teacher weights. A nonzero value can reflect calibration mismatch, rounding
+or the local FFN stop-gradient. A sampled segment cannot prove a minimum.
+See `report.json` under `mean_per_window → 0 or 1 → grad → loss name` for
+layer and parameter group results. Undefined cosines are null and omitted
+from means. Individual window files allow paired comparisons.

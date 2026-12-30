@@ -9,6 +9,15 @@ from train import load_transformers
 
 
 class TestLink45(unittest.TestCase):
+    def test_descent_direction(self):
+        import d47
+
+        x = [torch.tensor([1.0, -2.0])]
+        y = [torch.tensor([0.0, 0.0])]
+        result = d47.alignment(["model.layers.0.mlp.weight"], x, x, x, y)
+        self.assertAlmostEqual(result["layer01.ffn"]["cos_step"], 1)
+        self.assertEqual(result["all"]["directional_derivative"], -5)
+
     def test_positions(self):
         rows = link.records(
             torch.arange(12).reshape(2, 6),
@@ -63,6 +72,31 @@ class TestLink45(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "link.pt"
             torch.save(data, path)
+            import d47
+
+            adapters = [
+                link.load_link(path, k, "cpu", components=True, include_delta=True)
+                for k in ("student", "teacher")
+            ]
+            before = [p.detach().clone() for p in s.parameters()]
+            report = d47.probe(s, t, ids[0], *adapters, list(range(125)), opts)
+            self.assertTrue(
+                all(torch.equal(a, b) for a, b in zip(before, s.parameters()))
+            )
+            for key in (
+                "raw_hidden",
+                "raw_delta",
+                "raw_ffn",
+                "raw_attention",
+                "forward_kl",
+                "reverse_kl",
+                "delta_ucka",
+            ):
+                self.assertAlmostEqual(report["1"]["loss"][key], 0, places=5)
+            for key in ("link_delta", "raw_delta", "diag_delta", "delta_ucka", "d46"):
+                self.assertGreater(report["0"]["grad"][key]["layer01"]["norm"], 0)
+            self.assertAlmostEqual(report["0"]["grad"]["ce"]["all"]["cos_ce"], 1)
+            self.assertIsNone(report["0"]["grad"]["raw_delta"]["head"]["cos_ce"])
             left, right = [
                 link.load_link(path, k, "cpu", components=True)
                 for k in ("student", "teacher")

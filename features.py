@@ -91,6 +91,8 @@ def capture(model, seqs, device, extras=False, *, inputs=None, retain_states=Tru
                 ))
             if extras:
                 for key in ("attention", "self_attn", "linear_attn", "mlp"):
+                    if components and key != "mlp":
+                        continue
                     module = getattr(layer, key, None)
                     if module is not None:
                         add(
@@ -110,7 +112,7 @@ def capture(model, seqs, device, extras=False, *, inputs=None, retain_states=Tru
         states[i] = take(states[i])
     if components:
         for entry in aux:
-            for k in entry:
+            for k in ("input", "attention"):
                 entry[k] = take(entry[k])
     return states, aux, last, ids
 

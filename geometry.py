@@ -116,7 +116,7 @@ def permutations(affinity, energy, group):
     return torch.stack(out, dim=1)
 
 
-def load_link(path, role, device, model_path=None, *, components=False):
+def load_link(path, role, device, model_path=None, *, components=False, include_delta=False):
     data = torch.load(path, weights_only=True, map_location="cpu")
     expected = "component-probe-1" if components else VERSION
     if data["version"] != expected or role not in ("student", "teacher"):
@@ -125,7 +125,7 @@ def load_link(path, role, device, model_path=None, *, components=False):
         raise ValueError(f"{role} checkpoint does not match Link")
     result = {"channel": data["channel"], "digest": file_hash(path)}
     if components:
-        result["signals"] = ("hidden", "attention", "ffn")
+        result["signals"] = ("hidden", "delta", "attention", "ffn") if include_delta else ("hidden", "attention", "ffn")
     for q in result.get("signals", SIGNALS):
         edge = data[q]
         m, n = edge["plan"].shape
