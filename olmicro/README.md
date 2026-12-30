@@ -524,3 +524,51 @@ Only the final weights are saved. Allow about 6 GiB for eight exports.
 The queue writes summary.json after each run. It compares paired Dolma windows
 against D50-A at the common evaluation step 40, and against the original
 student and other ablations at step 50. Lower NLL is better.
+
+### D52 hidden-state ablations
+
+Run `bash olmicro/run.sh d52` for five independent 50-step runs. Commands
+`d52-a` through `d52-e` select individual runs. The queue reads the D51-A
+reference from ablation-d51-20261230-223523/summary.json and compares
+paired Dolma NLL at step 50. It uses D51 training settings, all hidden
+block outputs, final norm and head supervision. Only final weights are saved.
+
+| Run | Coordinates | Groups | Block loss |
+|---|---|---|---|
+| A | Native | Contiguous | Local cosine |
+| B | Native | Four random permutations | Local cosine |
+| C | Native | Same as B | Global cosine + local cosine + log norm |
+| D | Teacher PCA | Four random permutations | Global cosine + local cosine + log norm |
+| E | Teacher PCA | Calibrated | Local cosine |
+
+Native controls require equal, aligned widths. All variants reuse the D49
+experiment artifacts for input checks. A through C bypass projection.
+A versus B changes grouping and the number of views. C versus D changes
+centering, basis and retained width. Compare D and E separately to D51-A
+to isolate grouping and removal of the global terms respectively.
+
+### Proposed OPRD-Link v0.6
+
+The proposed cross-architecture path is separate from the D52 controls.
+Use paired calibration contexts and record the residual stream after every
+block. For each model and layer, cache normalized hidden states at the same
+anchor positions in its own width. Represent each new token by its cosine
+similarities to those anchors. This keeps coordinate indices tied to contexts
+across architectures. Start with at least max(student width, teacher width)
+anchors, check effective rank and coverage on held-out contexts, and stream
+anchor groups to bound peak memory. Reuse fixed banks during a run.
+
+Fit a sparse depth map on held-out calibration examples with debiased CKA
+and a soft depth prior. Score a few teacher layers per student layer,
+normalize weights per student layer and monitor coverage on both sides.
+Compute distances separately per edge before averaging. Retain the identity
+mapping as a test for nearby checkpoints. Apply global and grouped cosine
+to anchor profiles per valid response position. Compare relative activation
+norms using each layer's calibration RMS. Supervise final normalized states
+in the same relational space. Head row relations need shared token identities.
+Start with a shared tokenizer. Different tokenizers require a separate
+alignment experiment using common text boundaries and shared string targets.
+
+Gate on paired NLL versus output-only and D51-A, anchor rank, per-layer
+gradients, throughput and peak memory. Then test different widths, depths,
+seeds and dense/MoE pairs separately. No cross-model result is implied by D52.

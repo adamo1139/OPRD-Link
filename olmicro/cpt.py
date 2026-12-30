@@ -205,7 +205,7 @@ def main():
         import d48
 
         if not (
-            a.channel_ablation in d48.ABLATIONS
+            a.channel_ablation in d48.ABLATIONS + d48.HIDDEN_ABLATIONS
             and a.d50_a
             and a.sequences == 3200
             and a.calibration == 4096
@@ -213,7 +213,7 @@ def main():
             and not a.smoke
         ):
             p.error(
-                "Expected D51 ablation with D50-A calibration, 3200 sequences and the original pair"
+                "Expected D51/D52 ablation with D50-A calibration, 3200 sequences and the original pair"
             )
     if a.white_geometry:
         if not (
@@ -451,6 +451,8 @@ def main():
             if a.full_link_source
             else "d51_channels_head_norm"
             if a.d51
+            else "d52_ablation_" + a.channel_ablation
+            if a.channel_ablation and a.channel_ablation in d48.HIDDEN_ABLATIONS
             else "d51_ablation_" + a.channel_ablation
             if a.channel_ablation
             else "d50_a_channels_head_norm"

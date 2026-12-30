@@ -23,10 +23,28 @@ ABLATIONS = (
 )
 
 
-def random_groups(left, seed):
+HIDDEN_ABLATIONS = (
+    "native-contiguous",
+    "native-random-local",
+    "native-random",
+    "pca-random",
+    "pca-local",
+)
+
+
+def native_groups(width, depth, seed, device):
+    rng = torch.Generator().manual_seed(seed)
+    return (
+        torch.stack([torch.randperm(width, generator=rng) for _ in range(depth * 4)])
+        .view(depth, 4, width)
+        .to(device)
+    )
+
+
+def random_groups(left, seed, signals=SIGNALS):
     # One fixed draw per signal, layer and grouping. Leave rollout RNG alone.
     rng = torch.Generator().manual_seed(seed)
-    for key in SIGNALS:
+    for key in signals:
         perm = left[key]["perm"]
         for i in range(len(perm)):
             perm[i, i].copy_(
@@ -64,19 +82,39 @@ def geometry(mode, states, aux, ts, ta, left, right, *, audit=False, ablation=No
         return total, stats
     if mode not in MODES:
         raise ValueError(mode)
-    if ablation and (mode != "channels" or ablation not in ABLATIONS):
+    if ablation and (
+        mode != "channels" or ablation not in ABLATIONS + HIDDEN_ABLATIONS
+    ):
         raise ValueError(ablation)
     keys = (
         ("delta",)
         if mode == "delta"
         else ((ablation,) if ablation in (*SIGNALS, "delta") else SIGNALS)
     )
+    if ablation in HIDDEN_ABLATIONS:
+        keys = ("hidden",)
+    local_only = ablation in (
+        "local",
+        "native-contiguous",
+        "native-random-local",
+        "pca-local",
+    )
     for key in keys:
         value = 0.0
         for i in range(depth):
             x, y = feature(states, i, key, aux), feature(ts, i, key, ta)
             perms = ()
-            if mode in ("pca", "channels"):
+            if ablation and ablation.startswith("native-"):
+                if x.shape != y.shape or x.size(-1) % left["channel"]:
+                    raise ValueError(
+                        "Native controls require equal, group-divisible widths"
+                    )
+                perms = (
+                    (torch.arange(x.size(-1), device=x.device),)
+                    if ablation == "native-contiguous"
+                    else left["native_groups"][i]
+                )
+            elif mode in ("pca", "channels"):
                 if ablation == "procrustes":
                     # Compare in the student PCA coordinates used to fit groups.
                     x = project(x, left[key], i)
@@ -89,14 +127,12 @@ def geometry(mode, states, aux, ts, ta, left, right, *, audit=False, ablation=No
                 perms = (torch.arange(x.size(-1), device=x.device),)
             if x.requires_grad:
                 leaf = x.detach().requires_grad_()
-                part = distance(
-                    leaf, y, perms, left["channel"], local_only=ablation == "local"
-                )
+                part = distance(leaf, y, perms, left["channel"], local_only=local_only)
                 g = torch.autograd.grad(part, leaf)[0]
                 value = value + part.detach() + ((x - x.detach()) * g).sum()
             else:
                 value = value + distance(
-                    x, y, perms, left["channel"], local_only=ablation == "local"
+                    x, y, perms, left["channel"], local_only=local_only
                 )
         stats[key + "_distance"] = (value if audit else value.detach()) / depth
         total = total + value / depth
@@ -116,8 +152,12 @@ def prepare(student, root, path, mode, weight, *, d50_a=False, ablation=None, se
     right = link45.load_link(
         path, "teacher", device, components=True, include_delta=ablation == "delta"
     )
-    if ablation == "random":
-        random_groups(left, seed)
+    if ablation in ("native-random", "native-random-local"):
+        left["native_groups"] = native_groups(
+            student.config.hidden_size, len(student.model.layers), seed, device
+        )
+    if ablation in ("random", "pca-random"):
+        random_groups(left, seed, ("hidden",) if ablation == "pca-random" else SIGNALS)
     return link45.Link(
         student,
         left,

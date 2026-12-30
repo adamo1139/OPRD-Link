@@ -211,11 +211,19 @@ class TestDataDecide(unittest.TestCase):
                 )
             self.assertTrue(all(p.grad is None for p in t.parameters()))
             base = stats["link_loss"]
+            original_perm = left["hidden"]["perm"].clone()
             distances = {}
-            for mode in d48.ABLATIONS:
-                if mode == "random":
+            left["native_groups"] = d48.native_groups(
+                s.config.hidden_size, len(s.model.layers), 221, "cpu"
+            )
+            for mode in d48.HIDDEN_ABLATIONS + d48.ABLATIONS:
+                if mode == "pca-local":
+                    left["hidden"]["perm"].copy_(original_perm)
+                if mode in ("random", "pca-random"):
                     rng = torch.random.get_rng_state()
-                    d48.random_groups(left, 221)
+                    d48.random_groups(
+                        left, 221, ("hidden",) if mode == "pca-random" else d48.SIGNALS
+                    )
                     torch.testing.assert_close(rng, torch.random.get_rng_state())
                 s.zero_grad(set_to_none=True)
                 kd = link45.Link(
@@ -242,6 +250,10 @@ class TestDataDecide(unittest.TestCase):
             torch.testing.assert_close(sum(distances[k] for k in d48.SIGNALS) / 3, base)
             self.assertNotEqual(distances["procrustes"].item(), base.item())
             self.assertNotEqual(distances["random"].item(), base.item())
+            self.assertGreater(
+                distances["native-random"], distances["native-random-local"]
+            )
+            self.assertGreater(distances["hidden"], distances["pca-local"])
             import white_dd
             import link_v3
 

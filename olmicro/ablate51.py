@@ -1,5 +1,6 @@
-"""Run D51 A-H independently, reporting paired Dolma differences."""
+"""Run D51 A-H or D52 A-E independently, reporting paired Dolma differences."""
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -7,7 +8,7 @@ import shutil
 import subprocess
 import time
 
-from d48 import ABLATIONS
+from d48 import ABLATIONS, HIDDEN_ABLATIONS
 from night48 import paired, read
 
 
@@ -21,23 +22,36 @@ def results(run):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--d52", action="store_true")
+    hidden = parser.parse_args().d52
+    series, modes, step = (
+        ("d52", HIDDEN_ABLATIONS, 50) if hidden else ("d51", ABLATIONS, 40)
+    )
     runs = Path(os.environ["OL_ROOT"]) / "datadecide-300m/runs"
     ref = runs / "channels-d50-a-20261230-162031"
+    if hidden:
+        ref = Path(
+            read(runs / "ablation-d51-20261230-223523/summary.json")["hidden"]["run"]
+        )
     cfg = read(ref / "args.json")
-    reference = results(ref)[40][1]
-    out = runs / time.strftime("ablation-d51-%Y%m%d-%H%M%S")
+    if hidden and cfg["channel_ablation"] != "hidden":
+        raise ValueError("Expected D51-A")
+    comparison = "vs_hidden_50" if hidden else "vs_channels_40"
+    reference = results(ref)[step][1]
+    out = runs / time.strftime(f"ablation-{series}-%Y%m%d-%H%M%S")
     out.mkdir()
     print(out, flush=True)
     summary = {}
     finals = {}
-    for letter, mode in zip("abcdefgh", ABLATIONS, strict=True):
+    for letter, mode in zip("abcdefgh"[: len(modes)], modes, strict=True):
         free = shutil.disk_usage(runs).free / 2**30
         print(letter, mode, "free GiB", round(free, 2), flush=True)
         if free < 1.2:
             raise RuntimeError("Insufficient space for next checkpoint")
-        pattern = f"channels-{mode}-d51-{letter}-*/args.json"
+        pattern = f"channels-{mode}-{series}-{letter}-*/args.json"
         previous = set(runs.glob(pattern))
-        subprocess.run(["bash", "run.sh", "d51-" + letter], check=True)
+        subprocess.run(["bash", "run.sh", series + "-" + letter], check=True)
         (path,) = set(runs.glob(pattern)) - previous
         run = path.parent
         args = read(path)
@@ -68,18 +82,18 @@ def main():
             gap_pct=row["dolma_gap_closed_pct"],
             wiki_nll=row["eval_nll"],
             vs_student_50=paired(end, ev[0][1]),
-            vs_channels_40=paired(ev[40][1], reference),
             vs_previous_50={k: paired(end, v) for k, v in finals.items()},
         )
+        item[comparison] = paired(ev[step][1], reference)
         finals[mode] = end
         summary[mode] = item
         temp = out / "summary.tmp"
         temp.write_text(json.dumps(summary, indent=2, allow_nan=False))
         temp.replace(out / "summary.json")
         print(mode, item, flush=True)
-    print("Dolma NLL at step 50, gap %, delta vs D50-A at step 40, paired SE")
+    print("Dolma NLL at step 50, gap %, delta", comparison, "paired SE")
     for mode, item in sorted(summary.items(), key=lambda x: x[1]["dolma_nll"]):
-        diff = item["vs_channels_40"]
+        diff = item[comparison]
         print(
             f"{mode:12} {item['dolma_nll']:.7f} {item['gap_pct']:+6.2f} {diff['delta']:+.7f} {diff['se']:.7f}"
         )
