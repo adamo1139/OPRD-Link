@@ -450,3 +450,26 @@ final RMSNorm distance, plus 50 times head relation MSE.
 These compare geometry recipes on a base model. The original Poziomka
 v0.3 froze the final norm and head. Its v0.4 pilot used PowerOPD and SFT
 replay. Here both use the same D50-A output supervision without KL or CE.
+
+### D50 geometry ablations
+
+Run `bash olmicro/run.sh d50-geometry` for three independent 200-update jobs
+on the D50 pair. The individual modes are `d50-v04-var`, `d50-v04-cov`
+and `d50-v05`. Each uses the D50-White calibration procedure, global
+backpropagation, final norm and head terms. Only the block loss changes.
+
+* Var matches anchor standard deviations, normalized by teacher trace.
+* Cov compares covariance matrices normalized by their respective traces.
+* v0.5 starts with Var. After 50 complete steps, the preceding 50 global
+  token-weighted Var values determine the next Cov fraction. It rises
+  linearly from zero at 0.030 to 0.75 at 0.020 and can decrease again.
+
+The DataDecide adaptation balances gradient norms at each block's anchor
+projection across ranks. For fraction f, Var receives weight (1-f) and
+Cov receives f times the detached Var/Cov gradient norm ratio. If either
+norm is zero, use Var alone for that block. Poziomka balanced parameter
+gradients alongside replay SFT. The DataDecide jobs have no SFT replay.
+The logged secondary_target is the requested projection gradient fraction,
+cov_weight is the mean coefficient, and var_mean includes the current
+step. Check cov_activation.json for the first active step and active count.
+Zero active steps means v0.5 used the Var objective throughout.

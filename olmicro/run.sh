@@ -38,7 +38,11 @@ case "$mode" in
  d50-white)
     bash run.sh d50-v03
     exec bash run.sh d50-v04;;
- d50-v03|d50-v04)
+ d50-geometry)
+    bash run.sh d50-v04-var
+    bash run.sh d50-v04-cov
+    exec bash run.sh d50-v05;;
+ d50-v03|d50-v04|d50-v04-var|d50-v04-cov|d50-v05)
     ROOT="$ROOT/datadecide-300m"
     entry=cpt.py
     variant=white
@@ -173,7 +177,7 @@ PYBENCH
  pilot) bash run.sh smoke && exec bash run.sh train "$@"; exit 1;;
  smoke) set -- --steps 2 --smoke "$@";;
  train) ;;
- *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|d37|d38|d39|d40|d42|d43|d43-audit|d44|d44-audit|d45|d46-baseline|d46|d47|d48|d49-prepare|d49|d50-a|d50-link|d50-white|d50-v03|d50-v04|d51|dolma-eval|diloco|bench-diloco|probe'; exit 2;;
+ *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|d37|d38|d39|d40|d42|d43|d43-audit|d44|d44-audit|d45|d46-baseline|d46|d47|d48|d49-prepare|d49|d50-a|d50-link|d50-white|d50-v03|d50-v04|d50-geometry|d50-v04-var|d50-v04-cov|d50-v05|d51|dolma-eval|diloco|bench-diloco|probe'; exit 2;;
 esac
 test -s "$ROOT/test.npy" || { echo 'Run prepare first'; exit 1; }
 export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}

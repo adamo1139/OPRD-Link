@@ -13,6 +13,31 @@ import train
 
 
 class TestDataDecide(unittest.TestCase):
+    def test_cov_schedule(self):
+        import white_dd
+        from link_v4 import terms, next_share
+
+        self.assertEqual(next_share([0.01] * 49), 0)
+        self.assertAlmostEqual(next_share([0.025] * 50), 0.375)
+        self.assertEqual(next_share([0.01] * 50), 0.75)
+        self.assertEqual(next_share([0.04] * 50), 0)
+        pred = torch.randn(3, 10, 5, requires_grad=True)
+        stats = terms(pred, torch.randn_like(pred))
+        var, cov = stats["geo_var"], stats["geo_cov"]
+        self.assertIs(white_dd.curriculum(pred, stats, 0)[0], var)
+        mixed, _ = white_dd.curriculum(pred, stats, 0.75)
+
+        def grad(x):
+            return torch.autograd.grad(x.sum(), pred, retain_graph=True)[0]
+
+        gv, gc = grad(var), grad(cov)
+        ratio = gv.norm(dim=(1, 2)) / gc.norm(dim=(1, 2))
+        torch.testing.assert_close(
+            grad(mixed), 0.25 * gv + 0.75 * ratio[:, None, None] * gc
+        )
+        zero = terms(pred, torch.zeros_like(pred))
+        self.assertTrue(torch.isfinite(white_dd.curriculum(pred, zero, 0.75)[0]).all())
+
     def test_schedule(self):
         from cpt import scheduled_lr
 
@@ -201,16 +226,29 @@ class TestDataDecide(unittest.TestCase):
             path = root / "white.pt"
             torch.save(data, path)
             sides = [link_v3.load(path, k, "cpu") for k in ("student", "teacher")]
-            for version in ("v03", "v04"):
+            for version in ("v03", "v04", "v04-var", "v04-cov", "v05"):
                 s.zero_grad(set_to_none=True)
                 net = white_dd.White(s, *sides, vocab, opts, version=version)
                 loss, stats = net(t, ids, mask, top, 221)
                 self.assertEqual(stats["response_tokens"].item(), mask.sum().item())
-                geo = (
-                    stats["white_conditional_mse"]
-                    if version == "v03"
-                    else stats["geo_corr"] + 0.1 * (stats["geo_var"] + stats["geo_cov"])
-                )
+                if version == "v05":
+                    self.assertEqual(stats["secondary_target"].item(), 0)
+                    torch.testing.assert_close(stats["link_loss"], stats["geo_var"])
+                    for i in range(50):
+                        net.record_var(dict(geo_var=0.025, cov_weight=0.0), i + 1)
+                    loss, stats = net(t, ids, mask, top, 221)
+                    self.assertAlmostEqual(stats["secondary_target"].item(), 0.375)
+                    net.record_var({k: v.item() for k, v in stats.items()}, 51)
+                    self.assertEqual((net.first_active, net.active_steps), (51, 1))
+                    geo = stats["link_loss"]
+                else:
+                    geo = {
+                        "v03": stats["white_conditional_mse"],
+                        "v04": stats["geo_corr"]
+                        + 0.1 * (stats["geo_var"] + stats["geo_cov"]),
+                        "v04-var": stats["geo_var"],
+                        "v04-cov": stats["geo_cov"],
+                    }[version]
                 torch.testing.assert_close(
                     loss.detach(),
                     geo + stats["final_norm_distance"] + 50 * stats["head_mse"],

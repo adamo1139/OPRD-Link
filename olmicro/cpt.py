@@ -190,7 +190,9 @@ def main():
     p.add_argument(
         "--full-link-source", type=Path, help="Reuse D49 audit for full Link v0.2"
     )
-    p.add_argument("--white-geometry", choices=["v03", "v04"])
+    p.add_argument(
+        "--white-geometry", choices=["v03", "v04", "v04-var", "v04-cov", "v05"]
+    )
     p.add_argument("--d51", action="store_true")
     p.add_argument("--adapter")
     p.add_argument("--geometry-weight", type=float, default=1.0)
@@ -717,6 +719,8 @@ def main():
             dist.all_reduce(values)
             loss = values[0]
             extra.update(zip(info, (values[1:] / world).tolist(), strict=True))
+            if a.white_geometry == "v05":
+                adapter.record_var(extra, step)
             del objective, info
         elif logit_kd:
             model.zero_grad(set_to_none=True)
@@ -817,6 +821,12 @@ def main():
                 save_step(student, a, step)
             dist.barrier()
     if a.white_geometry and rank == 0:
+        if a.white_geometry == "v05":
+            report = dict(
+                first_active=adapter.first_active, active_steps=adapter.active_steps
+            )
+            print("Cov activation", report, flush=True)
+            (a.out / "cov_activation.json").write_text(json.dumps(report))
         white_dd.compare(a.out)
     if wb:
         wb.finish()

@@ -1,6 +1,6 @@
 """White Conditional geometry on the original D50 DataDecide pair."""
 
-from collections import Counter
+from collections import Counter, deque
 from contextlib import ExitStack
 import random
 from types import SimpleNamespace
@@ -87,10 +87,45 @@ def prepare(student, teacher, windows, a, rank):
     return White(student, left, right, vocab, version=a.white_geometry)
 
 
+def curriculum(pred, terms, share):
+    """Match the two gradient norms at each block's anchor projection."""
+    var, cov = terms["geo_var"], terms["geo_cov"]
+    if not share:
+        return var, 0.0
+    # Each loss uses its local valid-token mean. Account for the token
+    # weighting in finish() before measuring the concatenated DDP norm.
+    squares = []
+    for term in (var, cov):
+        g = torch.autograd.grad(term.sum(), pred, retain_graph=True)[0]
+        squares.append(g.detach().square().sum((1, 2)))
+    norms = torch.stack(squares) * pred.size(1) ** 2
+    if dist.is_initialized():
+        dist.all_reduce(norms)
+    nv, nc = norms.sqrt().unbind()
+    active = (nv > 0) & (nc > 0)
+    weight = torch.where(active, share * nv / nc.clamp_min(1e-12), 0.0)
+    return torch.where(active, 1 - share, 1.0) * var + weight * cov, weight.mean()
+
+
 class White(link45.Link):
     def __init__(self, *args, version, **kwargs):
         super().__init__(*args, **kwargs)
         self.version = version
+        self.history = deque(maxlen=50)
+        self.active_steps = 0
+        self.first_active = None
+
+    def record_var(self, extra, step):
+        # Called on every rank after reduction, never during a forward replay.
+        if extra["cov_weight"] > 0:
+            self.active_steps += 1
+            if self.first_active is None:
+                self.first_active = step
+        self.history.append(extra["geo_var"])
+        extra.update(
+            var_mean=sum(self.history) / len(self.history),
+            cov_active_steps=self.active_steps,
+        )
 
     def forward(self, teacher, ids, mask, candidates, seed):
         rows = valid_rows(ids, mask)
@@ -114,15 +149,33 @@ class White(link45.Link):
             states, _, h, _ = link45.capture(self.student, rows, ids.device)
         pred = link_v3.project(states, rows, self.left)
         terms = link_v4.terms(pred, target)
-        if self.version == "v03":
+        schedule = {}
+        if self.version == "v04-var":
+            loss = terms["geo_var"]
+        elif self.version == "v04-cov":
+            loss = terms["geo_cov"]
+        elif self.version == "v05":
+            share = link_v4.next_share(self.history)
+            loss, weight = curriculum(pred, terms, share)
+            schedule = dict(
+                secondary_target=pred.new_tensor(share),
+                cov_weight=torch.as_tensor(weight, device=pred.device),
+            )
+        elif self.version == "v03":
             loss = terms["white_conditional_mse"]
-        else:
+        elif self.version == "v04":
             loss = terms["geo_corr"] + 0.1 * (terms["geo_var"] + terms["geo_cov"])
+        else:
+            raise ValueError(self.version)
         n = pos.numel()
         stats = {k: v.detach().mean() * n for k, v in terms.items()}
         norm = d48.distance(h[b, pos].float(), target_norm, (), 8)
         stats["final_norm_distance"] = norm.detach()
-        return self.finish(teacher, mask, loss.mean() * n, norm, stats, {"head": head})
+        objective, stats = self.finish(
+            teacher, mask, loss.mean() * n, norm, stats, {"head": head}
+        )
+        stats.update(schedule)
+        return objective, stats
 
 
 def compare(out):
