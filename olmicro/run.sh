@@ -30,6 +30,15 @@ case "$mode" in
  d43-audit|d44-audit) set -- --experiment "${mode%-audit}" "$@"; entry=audit_grad.py; variant=grad;;
  d49-prepare)
     exec "$PY" -u datadecide.py "$ROOT/datadecide-${DD_SIZE}";;
+ d50-a)
+    ROOT="$ROOT/datadecide-300m"
+    previous=${1:-"$ROOT/runs/night-d49-20261230-142029"}
+    test -s "$previous/audit/report.json" || { echo "Missing D49 audit in $previous"; exit 1; }
+    entry=cpt.py
+    variant=channels
+    set -- --datadecide --late-student --link45 --d48 channels --d50-a "$previous" \
+        --batch 64 --micro 8 --lr 5e-6 --seed 221 --sequences 64000 --calibration 4096 \
+        --eval-every 20 --rolling-every 50;;
  d48|d49)
     if [[ "$mode" == d49 ]]; then
         test -f "$ROOT/datadecide-${DD_SIZE}/pair.json" || { echo "Run d49-prepare first"; exit 1; }
@@ -143,7 +152,7 @@ PYBENCH
  pilot) bash run.sh smoke && exec bash run.sh train "$@"; exit 1;;
  smoke) set -- --steps 2 --smoke "$@";;
  train) ;;
- *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|d37|d38|d39|d40|d42|d43|d43-audit|d44|d44-audit|d45|d46-baseline|d46|d47|d48|d49-prepare|d49|dolma-eval|diloco|bench-diloco|probe'; exit 2;;
+ *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|d37|d38|d39|d40|d42|d43|d43-audit|d44|d44-audit|d45|d46-baseline|d46|d47|d48|d49-prepare|d49|d50-a|dolma-eval|diloco|bench-diloco|probe'; exit 2;;
 esac
 test -s "$ROOT/test.npy" || { echo 'Run prepare first'; exit 1; }
 export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}

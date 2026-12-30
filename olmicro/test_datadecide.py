@@ -126,6 +126,29 @@ class TestDataDecide(unittest.TestCase):
                         for p in s.parameters()
                     )
                 )
+            s.zero_grad(set_to_none=True)
+            kd = link45.Link(
+                s, left, right, vocab, opts, d48_mode="channels", d50_a=True
+            )
+            loss, stats = kd(t, ids, mask, top, 221)
+            self.assertNotIn("embedding_mse", stats)
+            self.assertNotIn("top16_kl", stats)
+            torch.testing.assert_close(
+                loss.detach(),
+                stats["link_loss"]
+                + stats["final_norm_distance"]
+                + 50 * stats["head_mse"],
+            )
+            loss.backward()
+            for name, p in s.named_parameters():
+                self.assertTrue(
+                    p.requires_grad
+                    and p.grad is not None
+                    and torch.isfinite(p.grad).all()
+                    and p.grad.abs().sum() > 0,
+                    name,
+                )
+            self.assertTrue(all(p.grad is None for p in t.parameters()))
             (root / "tokenizer.json").touch()
             train.export(s, root, root / "export")
             loaded = factory.from_pretrained(

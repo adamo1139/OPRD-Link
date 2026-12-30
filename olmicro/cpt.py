@@ -182,11 +182,24 @@ def main():
     p.add_argument("--debiased", action="store_true")
     p.add_argument("--delta-alpha", type=float, default=0.5)
     p.add_argument("--d48", choices=["control", "delta", "direct", "pca", "channels"])
+    p.add_argument("--d50-a", type=Path, help="D49 run directory")
     p.add_argument("--adapter")
     p.add_argument("--geometry-weight", type=float, default=1.0)
     p.add_argument("--datadecide", action="store_true")
     p.add_argument("--calibrate-only", action="store_true")
     a = p.parse_args()
+    if a.d50_a:
+        if not (
+            a.datadecide
+            and a.d48 == "channels"
+            and a.geometry_weight == 1
+            and not a.adapter
+        ):
+            p.error("D50-A requires DataDecide Channels with unit weight")
+        audit = json.loads((a.d50_a / "audit/report.json").read_text())
+        a.d50_a = str(a.d50_a)
+        a.adapter = str(Path(audit["source"]) / "components.pt")
+        a.adapter_sha256 = audit["adapter_sha256"]
     if a.datadecide and not (
         a.late_student and a.link45 and (bool(a.d48) != a.calibrate_only)
     ):
@@ -292,6 +305,30 @@ def main():
             if a.dolma_windows < 1:
                 p.error("Invalid Dolma window count")
             a.link_options = link45.OPTIONS
+            if a.d50_a:
+                previous = Path(a.d50_a) / "channels"
+                cfg = json.loads((previous / "args.json").read_text())
+                if (
+                    audit["pair"] != spec.LATE_PAIR
+                    or audit["dataset_sha256"] != manifest["sha256"]
+                    or audit["options"] != a.link_options
+                    or cfg["objective"] != "d49_channels"
+                    or cfg["dolma_eval_ids"] != ids.tolist()
+                    or a.dolma_windows != len(ids)
+                    or any(
+                        cfg[k] != getattr(a, k)
+                        for k in (
+                            "seed",
+                            "batch",
+                            "micro",
+                            "prefix",
+                            "response",
+                            "lr",
+                            "calibration",
+                        )
+                    )
+                ):
+                    raise ValueError("Incompatible D49 calibration, data or settings")
             reserved = ids
             ids = ids[: a.dolma_windows]
         if a.smoke:
@@ -334,7 +371,9 @@ def main():
             root=str(a.root),
             out=str(a.out),
             world_size=world,
-            objective=("d49_" if a.datadecide else "d48_") + a.d48
+            objective="d50_a_channels_head_norm"
+            if a.d50_a
+            else ("d49_" if a.datadecide else "d48_") + a.d48
             if a.d48
             else "link_v02_top16"
             if a.link45
@@ -349,6 +388,10 @@ def main():
             train_sha256=manifest["sha256"],
             test_sha256=digest(a.root / "test.npy"),
         )
+        if a.d50_a:
+            meta["link_options"] = dict(
+                a.link_options, embedding_weight=0, final_norm_weight=1, top16_weight=0
+            )
         (a.out / "args.json").write_text(json.dumps(meta, indent=2))
         if not (a.smoke or a.no_wandb):
             import wandb
@@ -478,13 +521,25 @@ def main():
         )
         if rank == 0:
             (a.out / "prompt_ids.json").write_text(json.dumps(offsets.tolist()))
+        if a.d50_a:
+            prior = json.loads((previous / "prompt_ids.json").read_text())
+            if offsets[: len(prior)].tolist() != prior:
+                raise ValueError("D49 training prompts changed")
         if a.d48:
             import d48
 
             adapter = d48.prepare(
-                student, a.root, Path(a.adapter), a.d48, a.geometry_weight
+                student,
+                a.root,
+                Path(a.adapter),
+                a.d48,
+                a.geometry_weight,
+                d50_a=bool(a.d50_a),
             )
-            if adapter.left["digest"] != os.environ["D48_SHA"]:
+            expected = a.adapter_sha256 if a.d50_a else os.environ["D48_SHA"]
+            if any(
+                side["digest"] != expected for side in (adapter.left, adapter.right)
+            ):
                 raise ValueError("Adapter changed after audit")
         else:
             adapter = link45.prepare(
@@ -563,6 +618,18 @@ def main():
             model.zero_grad(set_to_none=True)
             objective, info = model(teacher, tokens, valid, support, a.seed + step)
             objective.backward()
+            if a.d50_a and step == 1:
+                missing = [
+                    k
+                    for k, p in student.named_parameters()
+                    if not p.requires_grad or p.grad is None
+                ]
+                if missing:
+                    raise RuntimeError(f"Missing D50-A gradients: {missing}")
+                if rank == 0:
+                    print(
+                        "D50-A gradients present for all student parameters", flush=True
+                    )
             for x, m in zip(params, masters, strict=True):
                 m.grad = x.grad.float()
             model.zero_grad(set_to_none=True)

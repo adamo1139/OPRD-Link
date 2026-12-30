@@ -60,7 +60,7 @@ def geometry(mode, states, aux, ts, ta, left, right, *, audit=False):
     return total / (1 if mode == "delta" else len(SIGNALS)), stats
 
 
-def prepare(student, root, path, mode, weight):
+def prepare(student, root, path, mode, weight, *, d50_a=False):
     from tokenizers import Tokenizer
 
     device = next(student.parameters()).device
@@ -69,4 +69,6 @@ def prepare(student, root, path, mode, weight):
     vocab = sorted(set(tok.get_vocab().values()) - special)
     left = link45.load_link(path, "student", device, components=True)
     right = link45.load_link(path, "teacher", device, components=True)
-    return link45.Link(student, left, right, vocab, d48_mode=mode, d48_weight=weight)
+    return link45.Link(
+        student, left, right, vocab, d48_mode=mode, d48_weight=weight, d50_a=d50_a
+    )

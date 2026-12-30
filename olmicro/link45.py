@@ -136,9 +136,13 @@ class Link(torch.nn.Module):
         *,
         d48_mode=None,
         d48_weight=1.0,
+        d50_a=False,
     ):
         super().__init__()
         self.d48_mode, self.d48_weight = d48_mode, d48_weight
+        if d50_a and d48_mode != "channels":
+            raise ValueError("D50-A requires Channels")
+        self.d50_a = d50_a
         self.student = student
         student.offset = 0
         student.lm_head.opd_chunk_tokens = 128
@@ -152,6 +156,22 @@ class Link(torch.nn.Module):
         pos = j + rows[0]["start"] - 1
         support = candidates[b, j]
         samples = endpoint_ids(rows, support, self.vocab, self.opts, seed)
+        if self.d50_a:
+            import d48
+
+            # Match the final RMSNorm on the same response positions as Channels.
+            with torch.no_grad():
+                ts, ta, last, _ = capture(teacher, rows, device, extras=True)
+                target = last[b, pos + 1].float()
+            states, aux, h, _ = capture(self.student, rows, device, extras=True)
+            geom, stats = d48.geometry(
+                "channels", states, aux, ts, ta, self.left, self.right
+            )
+            norm = d48.distance(h[b, pos + 1].float(), target, (), self.left["channel"])
+            stats["final_norm_distance"] = norm.detach()
+            return self.finish(
+                teacher, mask, geom, norm, stats, {"head": samples["head"]}
+            )
         with torch.no_grad():
             ts, aux, last, _ = capture(teacher, rows, device, extras=True)
             ta = aux
@@ -193,15 +213,19 @@ class Link(torch.nn.Module):
             ids[b, pos + 1],
             [dict(top16=support.tolist(), t_top16=scores.tolist())],
         )
+        stats["top16_kl"] = kl.detach()
+        return self.finish(teacher, mask, geom, kl, stats, samples)
+
+    def finish(self, teacher, mask, geom, aux_loss, stats, samples):
         count = mask.sum().float()
         world = 1
         if dist.is_initialized():
             dist.all_reduce(count)
             world = dist.get_world_size()
-        total = (geom + kl) * (world / count)
+        total = (geom + aux_loss) * (world / count)
         stats = {
             k: v.detach() * (world / count)
-            for k, v in dict(stats, link_loss=geom, top16_kl=kl).items()
+            for k, v in dict(stats, link_loss=geom).items()
         }
         stats["response_tokens"] = count
         for name, indices in samples.items():

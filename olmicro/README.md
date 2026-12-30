@@ -359,3 +359,23 @@ If a D49 audit fails after successful calibration, reuse that calibration
 in a fresh queue with
 `bash olmicro/run.sh d49 --reuse-calibration /absolute/path/to/night-d49-RUN/calibration`.
 The audit and all training jobs run from the start. The earlier logs remain intact.
+
+### D50-A — DataDecide 300M Channels with head and final norm supervision
+
+Run `bash olmicro/run.sh d50-a` on rigga. An optional absolute D49 directory
+overrides night-d49-20261230-142029. Keep the calibration directory referenced
+by its audit. The launcher starts from the original 27.85B student and checks
+the adapter hash, pair, training data, initial prompt order and Dolma holdout.
+
+All student parameters train. The frozen teacher supplies Channels targets
+at all 16 blocks, a target for final RMSNorm outputs on response positions
+and a cosine similarity matrix for sampled LM head rows. Loss equals
+Channels + final norm distance + 50 × head relation MSE. Student top-16
+indices select active head rows. There is no KL, CE or embedding relation loss.
+D49 control included both head and embedding relations alongside top-16 KL.
+
+Use 1000 updates at batch 64, seed 221, peak LR 5e-6, prefix 128 and
+up to 256 generated tokens. Score Dolma and WikiText at steps 0, 1, 5 and
+every 20 updates. Compare step 200 with D49 at equal update count.
+Keep one rolling export every 50 updates and the final step_01000.
+Exports contain model weights and inference assets only.
