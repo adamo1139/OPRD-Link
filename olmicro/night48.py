@@ -1,11 +1,10 @@
-"""One local, time-bounded D48 queue. No checkpoint uploads."""
+"""Local D48 queue. No checkpoint uploads."""
 
 import argparse
 import json
 import math
 import os
 from pathlib import Path
-import re
 import shutil
 import statistics
 import subprocess
@@ -13,62 +12,11 @@ import sys
 import time
 
 GIB = 2**30
-MODES = ("control", "delta", "direct", "pca", "channels")
-OLD = {"flexkd-d40", "delta-d43", "delta-d44", "link-d45", "link-d46"}
+MODES = ("delta", "direct", "pca", "channels", "control")
 
 
 def read(path):
     return json.loads(path.read_text())
-
-
-def clean(root):
-    from safetensors import safe_open
-
-    for run in sorted((root / "runs").glob("*-train-*")):
-        if (
-            run.name.split("-train-")[0] not in OLD
-            or run.resolve() != run
-            or not (run / "args.json").is_file()
-        ):
-            continue
-        cfg = read(run / "args.json")
-        if cfg.get("smoke", True) or not cfg.get("steps"):
-            continue
-        final = run / f"step_{cfg['steps']:05d}"
-        rolling = run / "rolling"
-        latest = rolling / "latest"
-        if not latest.is_symlink() or rolling.resolve() != rolling:
-            continue
-        old = latest.resolve()
-        if (
-            old.parent != rolling
-            or not re.fullmatch(r"step_\d{5}", old.name)
-            or int(old.name[5:]) >= cfg["steps"]
-        ):
-            continue
-        weight = old / "model.safetensors"
-        saved = final / "model.safetensors"
-        files = [
-            weight,
-            saved,
-            old / "checkpoint_complete",
-            final / "checkpoint_complete",
-        ]
-        if not all(p.is_file() and p.resolve() == p for p in files):
-            continue
-        if saved.stat().st_size != weight.stat().st_size or saved.stat().st_size < GIB:
-            continue
-
-        def shapes(path):
-            with safe_open(path, framework="pt", device="cpu") as f:
-                return {k: f.get_slice(k).get_shape() for k in f.keys()}
-
-        if shapes(weight) != shapes(saved):
-            continue
-        print("Retiring rolling weights", weight, "keeping", saved, flush=True)
-        weight.unlink()
-        (old / "checkpoint_complete").unlink()
-        latest.unlink()
 
 
 def paired(values, base):
@@ -90,16 +38,11 @@ def scale(audit, mode):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--clean-rolling", action="store_true")
-    args = parser.parse_args()
-    deadline = time.monotonic() + 28410
-    os.environ["D48_STOP"] = str(deadline)
+    parser.parse_args()
     root = Path(os.environ["OL_ROOT"]).resolve(strict=True)
     out = root / "runs" / time.strftime("night-d48-%Y%m%d-%H%M%S")
     out.mkdir()
     print(out, flush=True)
-    if args.clean_rolling:
-        clean(root)
 
     def free():
         return shutil.disk_usage(root).free / GIB
@@ -145,16 +88,23 @@ def main():
 
     record("audit", str(out / "audit/report.json"))
     print(summary["references"], flush=True)
+    finals = {}
     for mode in MODES:
-        if time.monotonic() + 360 > deadline:
-            record(mode, dict(skipped="budget"))
-            break
         if free() < 4:
             record(mode, dict(skipped="low disk space"))
             break
+        keys = [
+            key
+            for key in audit["1"]["loss"]
+            if key == mode or key.startswith(mode + ".")
+        ]
         if mode != "control" and (
-            audit["1"]["loss"][mode] > 1e-6
-            or audit["1"]["grad"][mode]["all"]["norm"] > 1e-4
+            not keys
+            or any(
+                audit["1"]["loss"][key] > 1e-6
+                or audit["1"]["grad"][key]["all"]["norm"] > 1e-4
+                for key in keys
+            )
         ):
             record(mode, dict(skipped="teacher fixed point check failed"))
             continue
@@ -202,14 +152,11 @@ def main():
         if (
             cfg["dolma_eval_ids"] != refs["ids"]
             or len(rows) != len(windows)
-            or not 1 <= rows[-1]["step"] <= 200
-            or not (
-                folder / f"""step_{rows[-1]["step"]:05d}/checkpoint_complete"""
-            ).is_file()
+            or rows[-1]["step"] != 200
+            or not (folder / "step_00200/checkpoint_complete").is_file()
         ):
             raise ValueError("Inconsistent D48 run")
-        if mode == "control" and rows[-1]["step"] == 200:
-            refs["control"] = windows[-1]
+        finals[mode] = windows[-1]
         best = min(rows, key=lambda row: row["dolma_nll"])
         result = dict(
             step=rows[-1]["step"],
@@ -219,9 +166,18 @@ def main():
             best_step=best["step"],
             best_nll=best["dolma_nll"],
         )
-        for k in ("student", "teacher", "merge", "control"):
-            if k in refs and (k != "control" or rows[-1]["step"] == 200):
-                result["vs_" + k] = paired(windows[-1], refs[k])
+        for k in ("student", "teacher", "merge"):
+            result["vs_" + k] = paired(windows[-1], refs[k])
+        if mode == "control":
+            for variant, values in finals.items():
+                if variant != "control":
+                    summary[variant]["vs_control"] = paired(values, finals["control"])
+                    print(
+                        variant,
+                        "vs control",
+                        summary[variant]["vs_control"],
+                        flush=True,
+                    )
         record(mode, result)
     print(out / "summary.json", flush=True)
     if any(

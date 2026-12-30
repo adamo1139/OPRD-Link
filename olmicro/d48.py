@@ -6,7 +6,8 @@ import link45
 from features import feature
 from geometry import project
 
-MODES = ("control", "delta", "direct", "pca", "channels")
+from night48 import MODES
+
 SIGNALS = ("hidden", "attention", "ffn")
 
 
@@ -28,7 +29,7 @@ def distance(x, y, perms, channel):
     return loss.sum()
 
 
-def geometry(mode, states, aux, ts, ta, left, right):
+def geometry(mode, states, aux, ts, ta, left, right, *, audit=False):
     depth = len(states) - 1
     total = states[0].new_zeros((), dtype=torch.float32)
     stats = {}
@@ -54,7 +55,7 @@ def geometry(mode, states, aux, ts, ta, left, right):
                 value = value + part.detach() + ((x - x.detach()) * g).sum()
             else:
                 value = value + distance(x, y, perms, left["channel"])
-        stats[key + "_distance"] = value.detach() / depth
+        stats[key + "_distance"] = (value if audit else value.detach()) / depth
         total = total + value / depth
     return total / (1 if mode == "delta" else len(SIGNALS)), stats
 

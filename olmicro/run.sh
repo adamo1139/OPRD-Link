@@ -28,7 +28,7 @@ case "$mode" in
     export OL_ROOT="$ROOT" CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7} HF_HUB_OFFLINE=1
     IFS=, read -ra dev <<< "$CUDA_VISIBLE_DEVICES"
     [[ ${#dev[@]} == 8 ]] || { echo "D48 requires eight GPUs"; exit 1; }
-    exec flock -n "$ROOT/.night48.lock" timeout -k 30s 28770s "$PY" -u night48.py "$@";;
+    exec flock -n "$ROOT/.night48.lock" "$PY" -u night48.py "$@";;
  d47) entry=d47.py; variant=audit;;
  d46-baseline)
     "$PY" -u late.py "$ROOT"

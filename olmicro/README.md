@@ -255,16 +255,30 @@ See `report.json` under `mean_per_window → 0 or 1 → grad → loss name` for
 layer and parameter group results. Undefined cosines are null and omitted
 from means. Individual window files allow paired comparisons.
 
-### D48 — eight-hour late Olmicro queue
+### D48 — late Olmicro queue
 
-Use `bash olmicro/run.sh d48 --clean-rolling` on rigga. Omit the flag to
-keep all old weights. Cleanup removes the latest rolling weights, marker
+Optional cleanup runs separately on rigga from the repository root.
+
+```bash
+ROOT=/media/nvme_2tb/maked/olmicro_oprd
+"$ROOT/.venv/bin/python" olmicro/clean_rolling.py --clean-rolling
+```
+
+Cleanup removes the latest rolling weights, marker
 and latest symlink only for completed D40–D46 training runs with a later
 final export of matching file size and tensor shapes. These intermediate
 weights are not backed up by this command. No model uploads. Keep the
 D46 adapter, original checkpoints and Dolma mix. Five final BF16 exports
 take roughly 8 GiB. The runner checks for 4 GiB free before each job.
 
+Start the queue with `bash olmicro/run.sh d48`. There is no wall-clock limit.
+Delta, direct, PCA and channels run before control. The final control
+supplies paired comparisons for each completed variant in summary.json.
+
+D47 found that even diagonal attention loss increased from 75% to 100%
+teacher weights. D48 uses symmetric coordinates and records hidden,
+attention and FFN separately along the interpolation path. Each component
+must pass the teacher loss and gradient checks. The D47 report is optional.
 The audit uses 16 D46 calibration prefixes for interpolation and gradients.
 It also scores the unmodified late student, teacher and 50/50 weight merge
 on all 512 reserved Dolma windows of 2048 predictions. Each independent
@@ -284,6 +298,5 @@ gradient shares may differ.
 Inspect `runs/night-d48-*/summary.json` and the per-job logs alongside it.
 Negative paired differences favor the run. SE measures window variation.
 Best step includes step zero and is descriptive. Only final weights are
-saved. A soft stop requests a final evaluation and export near the deadline.
-The hard timeout can interrupt a stalled job. A failed training process is
-logged and the queue proceeds while there is time and disk space.
+saved. A failed training process is logged and the queue proceeds while
+there is enough disk space.

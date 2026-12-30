@@ -55,13 +55,23 @@ def objectives(s, t, window, left, right, vocab, fixed, opt, audit48=False):
     if audit48:
         import d48
 
-        for mode in d48.MODES[1:]:
-            losses[mode] = (
-                d48.geometry(
-                    mode, states, aux, fixed["states"], fixed["aux"], left, right
-                )[0]
-                / n
+        for mode in d48.MODES:
+            if mode == "control":
+                continue
+            total, parts = d48.geometry(
+                mode,
+                states,
+                aux,
+                fixed["states"],
+                fixed["aux"],
+                left,
+                right,
+                audit=True,
             )
+            losses[mode] = total / n
+            if mode != "delta":
+                for name, part in parts.items():
+                    losses[mode + "." + name.removesuffix("_distance")] = part / n
         return losses
     layers = blocks(s)
     depth = len(layers)

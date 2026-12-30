@@ -629,15 +629,6 @@ def main():
                 bench_outer_seconds=bench_sync,
                 bench_tokens_per_second=a.bench_steps * a.batch * a.length / duration,
             )
-        if a.d48 and "D48_STOP" in os.environ:
-            stop = torch.tensor(
-                int(rank == 0 and time.monotonic() >= float(os.environ["D48_STOP"])),
-                device="cuda",
-            )
-            dist.broadcast(stop, src=0)
-            if stop.item():
-                row["time_limit_reached"] = True
-                a.steps = step
         early = step == a.local_steps if outer else step in (1, 5)
         if not a.bench_steps and (early or step == a.steps or step % a.eval_every == 0):
             row.update(validate())
@@ -650,8 +641,6 @@ def main():
             if rank == 0:
                 save_step(student, a, step)
             dist.barrier()
-        if step == a.steps:
-            break
     if wb:
         wb.finish()
     dist.destroy_process_group()

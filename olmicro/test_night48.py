@@ -5,6 +5,7 @@ from unittest.mock import patch
 import torch
 from safetensors.torch import save_file
 import night48
+import clean_rolling
 
 
 class TestNight(unittest.TestCase):
@@ -13,7 +14,7 @@ class TestNight(unittest.TestCase):
         self.assertEqual(night48.scale({"0": {"grad": g}}, "delta"), 0.25)
         self.assertEqual(night48.paired([1, 2], [2, 3]), {"delta": -1, "se": 0})
 
-    @patch.object(night48, "GIB", 1)
+    @patch.object(clean_rolling, "GIB", 1)
     def test_clean(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -26,10 +27,68 @@ class TestNight(unittest.TestCase):
             (run / "args.json").write_text('{"steps":100,"smoke":false}')
             (old / "checkpoint_complete").touch()
             (old.parent / "latest").symlink_to(old.name)
-            night48.clean(root)
+            clean_rolling.clean(root)
             self.assertTrue((old / "model.safetensors").exists())
             (final / "checkpoint_complete").touch()
-            night48.clean(root)
+            clean_rolling.clean(root)
             self.assertFalse((old / "model.safetensors").exists())
             self.assertTrue((final / "model.safetensors").exists())
-            night48.clean(root)
+            clean_rolling.clean(root)
+
+    def test_queue(self):
+        import json
+        import os
+        from types import SimpleNamespace
+
+        modes = ["delta", "direct", "pca", "channels", "control"]
+        seen = []
+
+        def execute(cmd, **kwargs):
+            folder = Path(cmd[cmd.index("--out") + 1])
+            folder.mkdir()
+            seen.append(folder.name)
+            if folder.name == "audit":
+                refs = {key: [1, 2] for key in ("student", "teacher", "merge", "ids")}
+                (folder / "references.json").write_text(json.dumps(refs))
+                keys = ["top16", *modes[:-1], "pca.attention"]
+
+                def gradients(n):
+                    return {k: {"all": {"norm": n}} for k in keys}
+
+                audit = {
+                    "0": {"grad": gradients(1)},
+                    "1": {"grad": gradients(0), "loss": dict.fromkeys(keys, 0)},
+                }
+                (folder / "report.json").write_text(
+                    json.dumps(
+                        dict(mean_per_window=audit, source="d46", adapter_sha256="hash")
+                    )
+                )
+            else:
+                (folder / "args.json").write_text('{"dolma_eval_ids":[1,2]}')
+                (folder / "metrics.jsonl").write_text(
+                    '{"step":200,"dolma_nll":2,"dolma_ppl":7.39}'
+                )
+                (folder / "windows.jsonl").write_text(
+                    "[1,2]" if folder.name == "control" else "[2,3]"
+                )
+                (folder / "step_00200").mkdir()
+                (folder / "step_00200/checkpoint_complete").touch()
+            return SimpleNamespace(returncode=0)
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, OL_ROOT=tmp),
+            patch("sys.argv", ["night48.py"]),
+            patch("night48.subprocess.run", side_effect=execute),
+            patch(
+                "night48.shutil.disk_usage",
+                return_value=SimpleNamespace(free=17 * 2**30),
+            ),
+        ):
+            (Path(tmp) / "runs").mkdir()
+            night48.main()
+            self.assertEqual(seen, ["audit", *modes])
+            summary = night48.read(next(Path(tmp).glob("runs/*/summary.json")))
+            for mode in modes[:-1]:
+                self.assertEqual(summary[mode]["vs_control"], dict(delta=1, se=0))
