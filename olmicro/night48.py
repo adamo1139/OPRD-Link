@@ -39,7 +39,11 @@ def scale(audit, mode):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--datadecide", action="store_true")
-    dd = parser.parse_args().datadecide
+    parser.add_argument("--reuse-calibration", type=Path)
+    args = parser.parse_args()
+    dd = args.datadecide
+    if args.reuse_calibration and not dd:
+        parser.error("--reuse-calibration requires D49")
     name = "d49" if dd else "d48"
     root = Path(os.environ["OL_ROOT"]).resolve(strict=True)
     out = root / "runs" / time.strftime(f"night-{name}-%Y%m%d-%H%M%S")
@@ -64,13 +68,43 @@ def main():
         cmd = launch + [entry, "--root", str(root), "--out", str(out / name), *flags]
         print(time.ctime(), name, "free GiB", round(free(), 2), flush=True)
         with (out / (name + ".log")).open("w") as log:
-            return subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT).returncode
+            code = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT).returncode
+        if code:
+            lines = (out / (name + ".log")).read_text(errors="replace").splitlines()
+            start = next(
+                (i for i, line in enumerate(lines) if "Traceback" in line),
+                max(0, len(lines) - 40),
+            )
+            print("\n".join(lines[start : start + 50]), file=sys.stderr, flush=True)
+        return code
 
     audit_flags = []
     if dd:
         if free() < 10:
             raise RuntimeError("D49 needs 10 GiB free after preparation")
-        if execute(
+        calibration = out / "calibration"
+        if args.reuse_calibration:
+            calibration = args.reuse_calibration.resolve(strict=True)
+            if (
+                calibration.parent.parent != root / "runs"
+                or calibration.name != "calibration"
+            ):
+                parser.error(
+                    "Select a calibration directory under this D49 model's runs"
+                )
+            cfg = read(calibration / "args.json")
+            if not (
+                cfg["datadecide"]
+                and cfg["calibrate_only"]
+                and cfg["calibration"] == 4096
+                and cfg["sequences"] == 12800
+                and cfg["world_size"] == 8
+                and (calibration / "components.pt").is_file()
+                and (calibration / "plans.json").is_file()
+            ):
+                parser.error("Incomplete or incompatible D49 calibration")
+            print("Reusing", calibration, flush=True)
+        elif execute(
             "calibration",
             "cpt.py",
             "--datadecide",
@@ -88,7 +122,7 @@ def main():
             "--no-wandb",
         ):
             raise RuntimeError(f"Check {out}/calibration.log")
-        audit_flags = ["--run", str(out / "calibration")]
+        audit_flags = ["--run", str(calibration)]
     if execute("audit", "d47.py", "--audit48", *audit_flags):
         raise RuntimeError(f"Check {out}/audit.log")
     report = read(out / "audit/report.json")

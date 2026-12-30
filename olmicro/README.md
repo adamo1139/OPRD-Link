@@ -354,3 +354,8 @@ size, token budget and tokenizer, so it cannot isolate an MHA effect.
 
 The earlier 530M pair (44.73B and 50.46B tokens) remains available via
 `d49-530m-prepare` and `d49-530m` in its own datadecide-530m directory.
+
+If a D49 audit fails after successful calibration, reuse that calibration
+in a fresh queue with
+`bash olmicro/run.sh d49 --reuse-calibration /absolute/path/to/night-d49-RUN/calibration`.
+The audit and all training jobs run from the start. The earlier logs remain intact.

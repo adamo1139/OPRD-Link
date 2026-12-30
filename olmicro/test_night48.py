@@ -41,7 +41,10 @@ class TestNight(unittest.TestCase):
     def test_datadecide(self):
         self.queue(True)
 
-    def queue(self, dd):
+    def test_reuse(self):
+        self.queue(True, True)
+
+    def queue(self, dd, reuse=False):
         import json
         import os
         from types import SimpleNamespace
@@ -59,6 +62,8 @@ class TestNight(unittest.TestCase):
                 return SimpleNamespace(returncode=0)
             if folder.name == "audit":
                 self.assertEqual("--run" in cmd, dd)
+                if reuse:
+                    self.assertEqual(cmd[cmd.index("--run") + 1], str(source))
                 refs = {key: [1, 2] for key in ("student", "teacher", "merge", "ids")}
                 (folder / "references.json").write_text(json.dumps(refs))
                 keys = ["top16", *modes[:-1], "pca.attention"]
@@ -99,8 +104,29 @@ class TestNight(unittest.TestCase):
             ),
         ):
             (Path(tmp) / "runs").mkdir()
+            if reuse:
+                import sys
+
+                source = Path(tmp) / "runs/night-d49-test/calibration"
+                source.mkdir(parents=True)
+                for name in ("components.pt", "plans.json"):
+                    (source / name).touch()
+                (source / "args.json").write_text(
+                    json.dumps(
+                        dict(
+                            datadecide=True,
+                            calibrate_only=True,
+                            calibration=4096,
+                            sequences=12800,
+                            world_size=8,
+                        )
+                    )
+                )
+                sys.argv.extend(["--reuse-calibration", str(source)])
             night48.main()
-            self.assertEqual(seen, (["calibration"] if dd else []) + ["audit", *modes])
+            self.assertEqual(
+                seen, (["calibration"] if dd and not reuse else []) + ["audit", *modes]
+            )
             summary = night48.read(next(Path(tmp).glob("runs/*/summary.json")))
             for mode in modes[:-1]:
                 self.assertEqual(summary[mode]["vs_control"], dict(delta=1, se=0))
