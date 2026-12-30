@@ -185,6 +185,45 @@ class TestDataDecide(unittest.TestCase):
                     name,
                 )
             self.assertTrue(all(p.grad is None for p in t.parameters()))
+            import white_dd
+            import link_v3
+
+            mask[0, 3:] = False
+            valid = white_dd.valid_rows(ids, mask)
+            self.assertEqual(len(valid[0]["ids"]), 11)
+            data = white_dd.fit(
+                s,
+                t,
+                valid,
+                221,
+                dict(white_dd.OPTIONS, center=2, bank=2, anchors=4, keys=8),
+            )
+            path = root / "white.pt"
+            torch.save(data, path)
+            sides = [link_v3.load(path, k, "cpu") for k in ("student", "teacher")]
+            for version in ("v03", "v04"):
+                s.zero_grad(set_to_none=True)
+                net = white_dd.White(s, *sides, vocab, opts, version=version)
+                loss, stats = net(t, ids, mask, top, 221)
+                self.assertEqual(stats["response_tokens"].item(), mask.sum().item())
+                geo = (
+                    stats["white_conditional_mse"]
+                    if version == "v03"
+                    else stats["geo_corr"] + 0.1 * (stats["geo_var"] + stats["geo_cov"])
+                )
+                torch.testing.assert_close(
+                    loss.detach(),
+                    geo + stats["final_norm_distance"] + 50 * stats["head_mse"],
+                )
+                loss.backward()
+                for name, p in s.named_parameters():
+                    self.assertTrue(
+                        p.grad is not None
+                        and torch.isfinite(p.grad).all()
+                        and p.grad.abs().sum() > 0,
+                        name,
+                    )
+                self.assertTrue(all(p.grad is None for p in t.parameters()))
             (root / "tokenizer.json").touch()
             train.export(s, root, root / "export")
             loaded = factory.from_pretrained(

@@ -426,3 +426,27 @@ It adds top-16 reverse KL and embedding and head relations (50 each).
 D50-A supervised the final norm directly. Here KL supplies its gradient.
 Compare against D50-A at step 200 as a full recipe change. The comparison
 cannot isolate the effect of rotations.
+
+### D50-White — DataDecide adaptations of Link v0.3 and v0.4
+
+Run `bash olmicro/run.sh d50-white` for two independent 200-update jobs
+(v0.3 then v0.4). Individual commands are `d50-v03` and `d50-v04`.
+Both start at step 42500 with the original D50 teacher, train all student
+parameters and use D50-A's LR, warmup, prompts, metrics and export policy.
+When D50-A logs are available, vs_d50_a.json reports paired Dolma NLL
+differences at step 200. Negative values favor the new run.
+
+Calibration uses 256 on-policy responses for means and whitening, then 32
+separate responses for 128 shared token anchors. Fit separate full-width
+transforms with ridge 0.1 and token offsets for up to 1024 frequent IDs.
+Equal depths give one-to-one block boundaries. Calibration restores the
+training RNG state. Both runs use unit weight for the block geometry and
+final RMSNorm distance, plus 50 times head relation MSE.
+
+* v0.3 uses White Conditional MSE and detaches inputs after block one.
+* v0.4 uses global backpropagation and Corr + 0.1 Var + 0.1 Cov, computed
+  over valid response tokens per rank and weighted by their count.
+
+These compare geometry recipes on a base model. The original Poziomka
+v0.3 froze the final norm and head. Its v0.4 pilot used PowerOPD and SFT
+replay. Here both use the same D50-A output supervision without KL or CE.

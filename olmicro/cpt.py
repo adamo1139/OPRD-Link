@@ -190,12 +190,34 @@ def main():
     p.add_argument(
         "--full-link-source", type=Path, help="Reuse D49 audit for full Link v0.2"
     )
+    p.add_argument("--white-geometry", choices=["v03", "v04"])
     p.add_argument("--d51", action="store_true")
     p.add_argument("--adapter")
     p.add_argument("--geometry-weight", type=float, default=1.0)
     p.add_argument("--datadecide", action="store_true")
     p.add_argument("--calibrate-only", action="store_true")
     a = p.parse_args()
+    if a.white_geometry:
+        if not (
+            a.datadecide
+            and datadecide.SIZE == "300m"
+            and a.late_student
+            and a.link45
+            and a.calibration == 288
+        ) or any(
+            (
+                a.d48,
+                a.d50_a,
+                a.full_link_source,
+                a.d51,
+                a.adapter,
+                a.calibrate_only,
+                a.smoke,
+            )
+        ):
+            p.error(
+                "White Conditional needs the original D50 pair and 288 calibration sequences"
+            )
     if a.full_link_source:
         if not (
             a.datadecide and datadecide.SIZE == "300m" and a.late_student and a.link45
@@ -228,6 +250,7 @@ def main():
     if (
         a.datadecide
         and not a.full_link_source
+        and not a.white_geometry
         and not (a.late_student and a.link45 and (bool(a.d48) != a.calibrate_only))
     ):
         p.error("DataDecide needs D49 calibration or a D48 geometry variant")
@@ -250,7 +273,9 @@ def main():
         p.error("Invalid Delta CKA options")
     logit_kd = a.flex_kd or bool(a.delta_map)
     a.warmup_steps = (
-        20 if channels_head_norm or a.full_link_source else (0 if logit_kd else 5)
+        20
+        if channels_head_norm or a.full_link_source or a.white_geometry
+        else (0 if logit_kd else 5)
     )
     if a.link45 and (
         logit_kd
@@ -400,7 +425,9 @@ def main():
             root=str(a.root),
             out=str(a.out),
             world_size=world,
-            objective="datadecide_full_link_v02_top16"
+            objective=f"datadecide_white_{a.white_geometry}_head_norm"
+            if a.white_geometry
+            else "datadecide_full_link_v02_top16"
             if a.full_link_source
             else "d51_channels_head_norm"
             if a.d51
@@ -421,6 +448,17 @@ def main():
             train_sha256=manifest["sha256"],
             test_sha256=digest(a.root / "test.npy"),
         )
+        if a.white_geometry:
+            import white_dd
+
+            meta["link_options"] = dict(
+                white_dd.OPTIONS,
+                head_weight=link45.OPTIONS["head_weight"],
+                final_norm_weight=1,
+                embedding_weight=0,
+                top16_weight=0,
+                local_backward=a.white_geometry == "v03",
+            )
         if channels_head_norm:
             meta["link_options"] = dict(
                 a.link_options, embedding_weight=0, final_norm_weight=1, top16_weight=0
@@ -518,7 +556,7 @@ def main():
         if logit_kd or a.link45:
             current = reference if initial_step else dolma_values(student)
             result.update(eval_dolma.dolma_metrics(current, reference, teacher_dolma))
-            if (a.d48 or a.full_link_source) and rank == 0:
+            if (a.d48 or a.full_link_source or a.white_geometry) and rank == 0:
                 with (a.out / "windows.jsonl").open("a") as f:
                     print(json.dumps(current.tolist(), allow_nan=False), file=f)
         return result
@@ -558,7 +596,13 @@ def main():
             prior = json.loads((previous / "prompt_ids.json").read_text())
             if offsets[: len(prior)].tolist() != prior:
                 raise ValueError("D49 training prompts changed")
-        if a.d48 or a.full_link_source:
+        if a.white_geometry:
+            import white_dd
+
+            adapter = white_dd.prepare(
+                student, teacher, train[offsets[: a.calibration]], a, rank
+            )
+        elif a.d48 or a.full_link_source:
             import d48
 
             adapter = d48.prepare(
@@ -651,7 +695,9 @@ def main():
             model.zero_grad(set_to_none=True)
             objective, info = model(teacher, tokens, valid, support, a.seed + step)
             objective.backward()
-            if (channels_head_norm or a.full_link_source) and step == 1:
+            if (
+                channels_head_norm or a.full_link_source or a.white_geometry
+            ) and step == 1:
                 missing = [
                     k
                     for k, p in student.named_parameters()
@@ -770,6 +816,8 @@ def main():
             if rank == 0:
                 save_step(student, a, step)
             dist.barrier()
+    if a.white_geometry and rank == 0:
+        white_dd.compare(a.out)
     if wb:
         wb.finish()
     dist.destroy_process_group()
