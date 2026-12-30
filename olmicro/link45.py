@@ -96,7 +96,7 @@ def prepare(student, teacher, windows, a, rank, world):
             flush=True,
         )
     dist.barrier()
-    tok = Tokenizer.from_file(str(a.root / "student/tokenizer.json"))
+    tok = Tokenizer.from_file(str(a.root / "teacher/tokenizer.json"))
     special = {i for i, t in tok.get_added_tokens_decoder().items() if t.special}
     vocab = sorted(set(tok.get_vocab().values()) - special)
     return Link(

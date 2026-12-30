@@ -16,6 +16,7 @@ from torch.nn.parallel import DistributedDataParallel as DDP
 from safetensors.torch import load_model
 import dolma
 import eval_dolma
+import late
 from delta import DeltaKD, mapping
 from flexkd import FlexKD, rank_features
 from diloco import DiLoCo
@@ -172,6 +173,7 @@ def main():
     p.add_argument("--flex-kd", action="store_true")
     p.add_argument("--calibration", type=int, default=128)
     p.add_argument("--flex-alpha", type=float, default=0.05)
+    p.add_argument("--late-student", action="store_true")
     p.add_argument("--link45", action="store_true")
     p.add_argument("--prefix", type=int, default=128)
     p.add_argument("--response", type=int, default=256)
@@ -179,6 +181,9 @@ def main():
     p.add_argument("--debiased", action="store_true")
     p.add_argument("--delta-alpha", type=float, default=0.5)
     a = p.parse_args()
+    if a.late_student and not a.link45:
+        p.error("Late student requires Link")
+    student_dir = late.DIRECTORY if a.late_student else "student"
     if a.debiased and not a.delta_map:
         p.error("--debiased needs --delta-map")
     if a.delta_map and (a.flex_kd or not 0 <= a.delta_alpha < float("inf")):
@@ -276,7 +281,7 @@ def main():
     if a.smoke:
         a.sequences = min(a.sequences, 2 * a.batch)
     a.steps = (a.sequences + a.batch - 1) // a.batch
-    path = a.root / "student" if distilling else a.root / "runs" / SOURCE
+    path = a.root / student_dir if distilling else a.root / "runs" / SOURCE
     if not distilling:
         check_source(path)
     factory = load_transformers()
@@ -290,16 +295,16 @@ def main():
     wb = None
     if rank == 0:
         a.out.mkdir()
-        for k, v in HASHES.items():
+        for k, v in (late.LATE_HASHES if a.late_student else HASHES).items():
             if (
                 (k.startswith("student/") or (distilling and k.startswith("teacher/")))
                 and (distilling or not k.endswith(".safetensors"))
-                and digest(a.root / k) != v
+                and digest(a.root / k.replace("student/", student_dir + "/")) != v
             ):
                 raise ValueError(f"Unexpected student file {k}")
         meta = dict(
             vars(a),
-            pair=PAIR,
+            pair=late.LATE_PAIR if a.late_student else PAIR,
             source=str(path),
             root=str(a.root),
             out=str(a.out),
@@ -338,7 +343,7 @@ def main():
     if rank != 0:
         dist.barrier()
     student = factory.from_pretrained(
-        a.root / "student",
+        a.root / student_dir,
         local_files_only=True,
         trust_remote_code=True,
         dtype=torch.bfloat16,
@@ -377,16 +382,29 @@ def main():
             return eval_dolma.gather_nll(net, held, len(ids), rank, world)
 
         reference = dolma_values(student)
-        teacher_dolma = dolma_values(teacher).mean().item()
+        teacher_rows = dolma_values(teacher)
+        teacher_dolma = teacher_rows.mean().item()
+        if a.late_student and rank == 0:
+            print(
+                "Dolma student minus teacher, paired SE",
+                (reference - teacher_rows).mean().item(),
+                (reference - teacher_rows).std().item() / len(reference) ** 0.5,
+                flush=True,
+            )
+    student_nll = evaluate(student, test) if a.late_student else STUDENT
 
     def validate(initial_step=False):
-        nll = evaluate(student, test)
+        nll = (
+            student_nll if initial_step and a.late_student else evaluate(student, test)
+        )
         result = dict(
             eval_nll=nll,
-            delta_vs_d37=nll - D37,
-            delta_vs_student=nll - STUDENT,
-            gap_closed_pct=gap_closed(STUDENT, TEACHER, nll),
+            delta_vs_student=nll - student_nll,
         )
+        if not a.late_student:
+            result["delta_vs_d37"] = nll - D37
+        if student_nll > TEACHER:
+            result["gap_closed_pct"] = gap_closed(student_nll, TEACHER, nll)
 
         if logit_kd or a.link45:
             current = reference if initial_step else dolma_values(student)
@@ -394,7 +412,10 @@ def main():
         return result
 
     initial = validate(initial_step=True)
-    if abs(initial["eval_nll"] - (STUDENT if distilling else D37)) > 0.001:
+    if (
+        not a.late_student
+        and abs(initial["eval_nll"] - (STUDENT if distilling else D37)) > 0.001
+    ):
         raise RuntimeError(f"Initial NLL mismatch {initial}")
     if teacher is not None and abs(evaluate(teacher, test) - TEACHER) > 0.001:
         raise RuntimeError("Teacher NLL mismatch")
@@ -403,7 +424,7 @@ def main():
             step=0,
             initial_nll=initial["eval_nll"],
             teacher_nll=TEACHER,
-            student_nll=STUDENT,
+            student_nll=student_nll,
             **initial,
         )
     )

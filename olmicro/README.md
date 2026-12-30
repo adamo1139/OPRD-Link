@@ -212,3 +212,15 @@ across ranks. Both tables use 1024 shared anchors and up to 2048 active IDs.
 No U-CKA, Var or CPT loss. Evaluation runs at 0, 1, 5 and every 20 updates.
 Rolling weights at 50 and final weights at 100. D41 comparisons use the same
 held-out windows with different training data and budgets.
+
+### D46 · late Olmicro checkpoints
+
+Run `bash olmicro/run.sh d46-baseline` for the paired Dolma comparison alone.
+Run `bash olmicro/run.sh d46` for the full D45 recipe with a fresh adapter.
+Both commands prepare stage1-step0181000 (948,961,280,000 tokens) in
+`student-181000`, verifying the pinned weight digest and identical support
+files. The teacher remains stage1-step0191000 (1,001,390,080,000 tokens).
+The original student and D45 weights are untouched. Periodic and final Dolma
+evaluations use the D45 holdout. Inspect absolute paired NLL differences
+and SE first, since the initial gap may be close to zero. The final report
+compares only this pair and D46, without loading D40 or D41.

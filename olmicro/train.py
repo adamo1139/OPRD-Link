@@ -96,8 +96,9 @@ def rollout(model, prefix, length, *, top16=False):
         )
         generated.append(x)
     suffix = torch.cat(generated, dim=1)
-    result = torch.cat([prefix, suffix], dim=1), response_mask(
-        suffix, model.config.eos_token_id
+    result = (
+        torch.cat([prefix, suffix], dim=1),
+        response_mask(suffix, model.config.eos_token_id),
     )
     return (*result, torch.stack(support, 1)) if top16 else result
 
@@ -265,7 +266,11 @@ def save_step(student, a, step):
     root = a.out if final else a.out / "rolling"
     root.mkdir(exist_ok=True)
     dest = root / f"step_{step:05d}"
-    export(student, a.root / "student", dest)
+    export(
+        student,
+        a.root / ("teacher" if getattr(a, "late_student", False) else "student"),
+        dest,
+    )
     if not final:
         pointer = root / ".latest.tmp"
         pointer.symlink_to(dest.name, target_is_directory=True)

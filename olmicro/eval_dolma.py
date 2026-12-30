@@ -11,6 +11,7 @@ import torch.distributed as dist
 from safetensors.torch import load_model
 
 import dolma
+import late
 from prepare import PAIR, HASHES, digest
 from train import load_transformers
 
@@ -168,6 +169,8 @@ def main():
     group.add_argument("--d43", type=Path)
     group.add_argument("--d44", type=Path)
     group.add_argument("--d45", type=Path)
+    group.add_argument("--d46", type=Path)
+    group.add_argument("--late-baseline", action="store_true")
     a = p.parse_args()
     rank, world, local = [
         int(os.environ[k]) for k in ("RANK", "WORLD_SIZE", "LOCAL_RANK")
@@ -175,14 +178,19 @@ def main():
     torch.cuda.set_device(local)
     dist.init_process_group("nccl", device_id=torch.device("cuda", local))
     mix, manifest = dolma.load(a.root)
+    use_late = a.late_baseline or a.d46 is not None
     configs, paths = (
-        ([], {}) if a.audit_delta else checkpoints(a.root, manifest["sha256"])
+        ([dict(seed=221, sequences=4000, calibration=128)], {})
+        if use_late
+        else ([], {})
+        if a.audit_delta
+        else checkpoints(a.root, manifest["sha256"])
     )
     candidate = a.d44 or a.d43
     label = "D44" if a.d44 else "D43"
-    if a.d45:
-        candidate = a.d45
-        label = "D45"
+    if a.d45 or a.d46:
+        candidate = a.d45 or a.d46
+        label = "D46" if use_late else "D45"
         cfg = json.loads((candidate / "args.json").read_text())
         folder = candidate / f"step_{cfg['steps']:05d}"
         prompts = json.loads((candidate / "prompt_ids.json").read_text())
@@ -190,13 +198,13 @@ def main():
         if not (
             cfg["objective"] == "link_v02_top16"
             and cfg["train_sha256"] == manifest["sha256"]
-            and cfg["pair"] == PAIR
+            and cfg["pair"] == (late.LATE_PAIR if use_late else PAIR)
             and not cfg["smoke"]
             and (folder / "checkpoint_complete").is_file()
             and len(prompts) == cfg["sequences"]
             and set(prompts).isdisjoint(check_ids.tolist())
         ):
-            raise ValueError("Invalid D45 checkpoint or Dolma overlap")
+            raise ValueError(f"Invalid {label} checkpoint or Dolma overlap")
         paths[label] = folder / "model.safetensors"
     elif candidate:
         cfg = json.loads((candidate / "args.json").read_text())
@@ -215,15 +223,16 @@ def main():
         ):
             raise ValueError(f"{label} must match D41")
         paths[label] = folder / "model.safetensors"
+    source = late.DIRECTORY if use_late else "student"
     names = ("teacher", "student", *paths)
     ids, excluded = heldout(len(mix), configs, a.windows, a.seed)
     factory = load_transformers()
     if rank == 0:
         a.out.mkdir()
-        for name, sha in HASHES.items():
+        for name, sha in (late.LATE_HASHES if use_late else HASHES).items():
             if (
                 name.startswith(("student/", "teacher/"))
-                and digest(a.root / name) != sha
+                and digest(a.root / name.replace("student/", source + "/")) != sha
             ):
                 raise ValueError(f"Unexpected file {name}")
         if not a.audit_delta:
@@ -236,7 +245,7 @@ def main():
     models = {}
     for name in names:
         m = factory.from_pretrained(
-            a.root / ("teacher" if name == "teacher" else "student"),
+            a.root / ("teacher" if name == "teacher" else source),
             local_files_only=True,
             trust_remote_code=True,
             dtype=torch.bfloat16,
@@ -263,7 +272,7 @@ def main():
     if rank == 0:
         rows = rows.cpu()
         summary = report(rows, names)
-        if candidate:
+        if candidate and not use_late:
             diff = rows[:, -1, 0] - rows[:, -2, 0]
             summary[label]["delta_vs_d41"] = diff.mean().item()
             summary[label]["se_vs_d41"] = (
@@ -275,6 +284,7 @@ def main():
                 summary[label]["se_vs_d41"],
             )
         data = dict(
+            pair=late.LATE_PAIR if use_late else PAIR,
             dataset_sha256=manifest["sha256"],
             seed=a.seed,
             excluded=excluded,

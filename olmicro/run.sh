@@ -24,14 +24,21 @@ case "$mode" in
     "$PY" -c 'import torch, transformers, wandb, pyarrow.parquet, numpy; print(torch.__version__, transformers.__version__, pyarrow.__version__, numpy.__version__)'
     exec "$PY" -u prepare.py "$ROOT";;
  d43-audit|d44-audit) set -- --experiment "${mode%-audit}" "$@"; entry=audit_grad.py; variant=grad;;
- d45)
+ d46-baseline)
+    "$PY" -u late.py "$ROOT"
+    entry=eval_dolma.py; variant=heldout; set -- --late-baseline "$@";;
+ d45|d46)
+    if [[ "$mode" == d46 ]]; then
+        "$PY" -u late.py "$ROOT"
+        set -- --late-student "$@"
+    fi
     common=(--link45 --lr 1e-5 --batch 64 --micro 8 --sequences 6400 --calibration 4096 --eval-every 20 --rolling-every 50 "$@")
-    bash run.sh d45-smoke "${common[@]}" --calibration 32
-    exec bash run.sh d45-train "${common[@]}";;
- d45-smoke|d45-train)
+    bash run.sh "$mode-smoke" "${common[@]}" --calibration 32
+    exec bash run.sh "$mode-train" "${common[@]}";;
+ d45-smoke|d45-train|d46-smoke|d46-train)
     entry=cpt.py
     variant=link
-    if [[ "$mode" == d45-smoke ]]; then set -- --smoke "$@"; fi;;
+    if [[ "$mode" == d4[56]-smoke ]]; then set -- --smoke "$@"; fi;;
  d42) entry=eval_dolma.py; variant=delta; set -- --audit-delta "$@";;
  d43|d44)
     map=$(realpath -e "${D42_MAP:-$ROOT/runs/d42-latest.json}") || { echo 'Run d42 first'; exit 1; }
@@ -119,7 +126,7 @@ PYBENCH
  pilot) bash run.sh smoke && exec bash run.sh train "$@"; exit 1;;
  smoke) set -- --steps 2 --smoke "$@";;
  train) ;;
- *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|d37|d38|d39|d40|d42|d43|d43-audit|d44|d44-audit|d45|dolma-eval|diloco|bench-diloco|probe'; exit 2;;
+ *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|d37|d38|d39|d40|d42|d43|d43-audit|d44|d44-audit|d45|d46-baseline|d46|dolma-eval|diloco|bench-diloco|probe'; exit 2;;
 esac
 test -s "$ROOT/test.npy" || { echo 'Run prepare first'; exit 1; }
 export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}
@@ -130,6 +137,6 @@ if [[ "$mode" == bench-* ]]; then out=${OL_BENCH_OUT:?}; fi
 echo "$out"
 "$PY" -m torch.distributed.run --standalone --nproc-per-node="${#dev[@]}" "$entry" --root "$ROOT" --out "$out" "$@" 2>&1 | tee "$out.log"
 
-if [[ "$mode" == d4[345]-train ]]; then
+if [[ "$mode" == d4[3456]-train ]]; then
     exec bash run.sh dolma-eval "--${mode%-train}" "$out"
 fi
