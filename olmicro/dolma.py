@@ -67,11 +67,12 @@ def read_shard(path, n, tok, eos):
     return np.lib.stride_tricks.sliding_window_view(tokens[:pos], LENGTH + 1)[::LENGTH]
 
 
-def load(root):
+def load(root, tokenizer_sha=None):
     path = root / f"{NAME}.npy"
     info = json.loads((root / f"{NAME}.json").read_text())
     if (
-        info["dataset"] != DATASET
+        (tokenizer_sha is not None and info.get("tokenizer_sha256") != tokenizer_sha)
+        or info["dataset"] != DATASET
         or info["revision"] != REV
         or info["shards"] != SHARDS
         or info["windows"] != quotas()
@@ -83,25 +84,26 @@ def load(root):
         data.shape != (COUNT, LENGTH + 1)
         or data.dtype != np.int32
         or data.min() < 0
-        or data.max() >= 100352
+        or data.max() >= (50280 if tokenizer_sha else 100352)
     ):
         raise ValueError("Invalid Dolma windows")
     return data, info
 
 
-def prepare(root):
+def prepare(root, tokenizer_sha=None, config_sha=None):
     from tokenizers import Tokenizer
 
     path = root / f"{NAME}.npy"
     manifest = root / f"{NAME}.json"
     if path.exists() and manifest.exists():
-        print("Verified cached Dolma 3", load(root)[1]["sha256"])
+        print("Verified cached Dolma 3", load(root, tokenizer_sha)[1]["sha256"])
         return
-    if (
-        digest(root / "student/tokenizer.json") != HASHES["student/tokenizer.json"]
-        or digest(root / "student/config.json") != HASHES["student/config.json"]
+    if digest(root / "student/tokenizer.json") != (
+        tokenizer_sha or HASHES["student/tokenizer.json"]
+    ) or digest(root / "student/config.json") != (
+        config_sha or HASHES["student/config.json"]
     ):
-        raise ValueError("Unexpected Olmicro tokenizer or config")
+        raise ValueError("Unexpected tokenizer or config")
     tok = Tokenizer.from_file(str(root / "student/tokenizer.json"))
     eos = json.loads((root / "student/config.json").read_text())["eos_token_id"]
     tmp = path.with_suffix(".tmp.npy")
@@ -150,6 +152,7 @@ def prepare(root):
     del data
     tmp.replace(path)
     info = dict(
+        tokenizer_sha256=tokenizer_sha or HASHES["student/tokenizer.json"],
         dataset=DATASET,
         revision=REV,
         shards=SHARDS,

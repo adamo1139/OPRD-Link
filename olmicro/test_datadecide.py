@@ -1,0 +1,130 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+import torch
+from safetensors.torch import save_file
+import datadecide as dd
+import link45
+import d47
+import d48
+import train
+
+
+class TestDataDecide(unittest.TestCase):
+    def test_pair(self):
+        self.assertEqual(dd.LATE_PAIR["student"]["tokens"], 44728320000)
+        self.assertEqual(dd.LATE_PAIR["teacher"]["tokens"], 50462720000)
+        for key in ("student", "teacher"):
+            self.assertTrue(dd.LATE_PAIR[key]["branch"].endswith("-seed-default"))
+
+    @unittest.skipUnless(os.environ.get("OL_TEST_MODELS"), "Need Transformers")
+    def test_mha(self):
+        c = dict(
+            embedding_size=128,
+            d_model=32,
+            mlp_ratio=8,
+            n_layers=2,
+            n_heads=2,
+            max_sequence_length=128,
+            layer_norm_eps=1e-6,
+            rope_theta=10000,
+            pad_token_id=1,
+            eos_token_id=127,
+        )
+        torch.manual_seed(49)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            factory = train.load_transformers()
+
+            def model():
+                shapes = {"wte": (128, 32), "ln_f": (32,), "ff_out": (128, 32)}
+                for i in range(2):
+                    for key, shape in dict(
+                        att_proj=(96, 32),
+                        attn_out=(32, 32),
+                        attn_norm=(32,),
+                        ff_norm=(32,),
+                        ff_proj=(256, 32),
+                        ff_out=(32, 128),
+                    ).items():
+                        shapes[f"blocks.{i}.{key}"] = shape
+                state = {
+                    "model.transformer." + k + ".weight": torch.randn(*v) * 0.1
+                    if len(v) > 1
+                    else torch.ones(v)
+                    for k, v in shapes.items()
+                }
+                src = root / "original.pt"
+                save_file(state, str(src))
+                dd.convert(src, root, c)
+                m = factory.from_pretrained(
+                    root, dtype=torch.float32, attn_implementation="sdpa"
+                ).eval()
+                x = torch.randn(5, 32)
+                u, g = (
+                    x
+                    @ state["model.transformer.blocks.0.ff_proj.weight"]
+                    .bfloat16()
+                    .float()
+                    .T
+                ).chunk(2, -1)
+                torch.testing.assert_close(
+                    m.model.layers[0].mlp(x),
+                    torch.nn.functional.silu(g)
+                    * u
+                    @ state["model.transformer.blocks.0.ff_out.weight"]
+                    .bfloat16()
+                    .float()
+                    .T,
+                )
+                return m
+
+            s, t = model(), model().requires_grad_(False)
+            ids, mask, top = link45.rollout(
+                s, torch.randint(100, (4, 8)), 8, top16=True
+            )
+            rows = link45.records(ids, mask, True)
+            opts = dict(
+                link45.OPTIONS,
+                dim=4,
+                channel=2,
+                relation_anchors=16,
+                relation_active=16,
+            )
+            args = SimpleNamespace(
+                **opts, work_device="cpu", student_device="cpu", teacher_device="cpu"
+            )
+            with torch.no_grad():
+                data, _ = link45.calibrate(
+                    s, t, rows[:3], rows[3:], {}, args, signals=link45.SIGNALS
+                )
+            path = root / "components.pt"
+            torch.save(data, path)
+            left, right = [
+                link45.load_link(path, k, "cpu", components=True, include_delta=True)
+                for k in ("student", "teacher")
+            ]
+            vocab = list(range(125))
+            audit = d47.probe(s, t, ids[0], left, right, vocab, opts, True)
+            for mode in d48.MODES:
+                if mode != "control":
+                    self.assertEqual(audit["1"]["grad"][mode]["all"]["norm"], 0)
+                s.zero_grad(set_to_none=True)
+                loss, _ = link45.Link(s, left, right, vocab, opts, d48_mode=mode)(
+                    t, ids, mask, top, 221
+                )
+                loss.backward()
+                self.assertTrue(
+                    all(
+                        p.grad is not None and torch.isfinite(p.grad).all()
+                        for p in s.parameters()
+                    )
+                )
+            (root / "tokenizer.json").touch()
+            train.export(s, root, root / "export")
+            loaded = factory.from_pretrained(
+                root / "export", dtype=torch.float32, attn_implementation="sdpa"
+            )
+            torch.testing.assert_close(s(ids).logits, loaded(ids).logits)

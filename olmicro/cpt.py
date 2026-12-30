@@ -17,6 +17,7 @@ from safetensors.torch import load_model
 import dolma
 import eval_dolma
 import late
+import datadecide
 from delta import DeltaKD, mapping
 from flexkd import FlexKD, rank_features
 from diloco import DiLoCo
@@ -183,7 +184,16 @@ def main():
     p.add_argument("--d48", choices=["control", "delta", "direct", "pca", "channels"])
     p.add_argument("--adapter")
     p.add_argument("--geometry-weight", type=float, default=1.0)
+    p.add_argument("--datadecide", action="store_true")
+    p.add_argument("--calibrate-only", action="store_true")
     a = p.parse_args()
+    if a.datadecide and not (
+        a.late_student and a.link45 and (bool(a.d48) != a.calibrate_only)
+    ):
+        p.error("DataDecide needs D49 calibration or a D48 geometry variant")
+    if a.calibrate_only and not a.datadecide:
+        p.error("Calibration-only is for D49")
+    spec = datadecide if a.datadecide else late
     if a.d48 and not (
         a.link45
         and a.late_student
@@ -193,7 +203,7 @@ def main():
         p.error("D48 needs late Link, D46 adapter and finite positive weight")
     if a.late_student and not a.link45:
         p.error("Late student requires Link")
-    student_dir = late.DIRECTORY if a.late_student else "student"
+    student_dir = spec.DIRECTORY if a.late_student else "student"
     if a.debiased and not a.delta_map:
         p.error("--debiased needs --delta-map")
     if a.delta_map and (a.flex_kd or not 0 <= a.delta_alpha < float("inf")):
@@ -260,7 +270,7 @@ def main():
             )
         if a.smoke and not a.link45:
             a.calibration = world
-    mix, manifest = dolma.load(a.root)
+    mix, manifest = dolma.load(a.root, datadecide.TOK if a.datadecide else None)
     if a.delta_map:
         path = Path(a.delta_map).resolve(strict=True)
         a.delta_map = str(path)
@@ -305,7 +315,12 @@ def main():
     wb = None
     if rank == 0:
         a.out.mkdir()
-        for k, v in (late.LATE_HASHES if a.late_student else HASHES).items():
+        hashes = (
+            datadecide.verified(a.root)
+            if a.datadecide
+            else (late.LATE_HASHES if a.late_student else HASHES)
+        )
+        for k, v in hashes.items():
             if (
                 (k.startswith("student/") or (distilling and k.startswith("teacher/")))
                 and (distilling or not k.endswith(".safetensors"))
@@ -314,12 +329,12 @@ def main():
                 raise ValueError(f"Unexpected student file {k}")
         meta = dict(
             vars(a),
-            pair=late.LATE_PAIR if a.late_student else PAIR,
+            pair=spec.LATE_PAIR if a.late_student else PAIR,
             source=str(path),
             root=str(a.root),
             out=str(a.out),
             world_size=world,
-            objective="d48_" + a.d48
+            objective=("d49_" if a.datadecide else "d48_") + a.d48
             if a.d48
             else "link_v02_top16"
             if a.link45
@@ -339,7 +354,10 @@ def main():
             import wandb
 
             wb = wandb.init(
-                project="olmicro-oprd", name=a.out.name, dir=str(a.out), config=meta
+                project="datadecide-oprd" if a.datadecide else "olmicro-oprd",
+                name=a.out.name,
+                dir=str(a.out),
+                config=meta,
             )
     dist.barrier()
 
@@ -357,7 +375,7 @@ def main():
     student = factory.from_pretrained(
         a.root / student_dir,
         local_files_only=True,
-        trust_remote_code=True,
+        trust_remote_code=not a.datadecide,
         dtype=torch.bfloat16,
         attn_implementation="sdpa",
     )
@@ -367,7 +385,7 @@ def main():
             factory.from_pretrained(
                 a.root / "teacher",
                 local_files_only=True,
-                trust_remote_code=True,
+                trust_remote_code=not a.datadecide,
                 dtype=torch.bfloat16,
                 attn_implementation="sdpa",
             )
@@ -381,7 +399,8 @@ def main():
         dist.barrier()
     student.cuda().requires_grad_(True)
     if (
-        student.model.layers[0].linear_attn.chunk_gated_delta_rule.__name__
+        not a.datadecide
+        and student.model.layers[0].linear_attn.chunk_gated_delta_rule.__name__
         == "torch_chunk_gated_delta_rule"
     ):
         raise RuntimeError("FLA unavailable")
@@ -405,6 +424,8 @@ def main():
             )
     student_nll = evaluate(student, test) if a.late_student else STUDENT
 
+    teacher_nll = evaluate(teacher, test) if a.datadecide else TEACHER
+
     def validate(initial_step=False):
         nll = (
             student_nll if initial_step and a.late_student else evaluate(student, test)
@@ -415,8 +436,8 @@ def main():
         )
         if not a.late_student:
             result["delta_vs_d37"] = nll - D37
-        if student_nll > TEACHER:
-            result["gap_closed_pct"] = gap_closed(student_nll, TEACHER, nll)
+        if student_nll > teacher_nll:
+            result["gap_closed_pct"] = gap_closed(student_nll, teacher_nll, nll)
 
         if logit_kd or a.link45:
             current = reference if initial_step else dolma_values(student)
@@ -432,13 +453,17 @@ def main():
         and abs(initial["eval_nll"] - (STUDENT if distilling else D37)) > 0.001
     ):
         raise RuntimeError(f"Initial NLL mismatch {initial}")
-    if teacher is not None and abs(evaluate(teacher, test) - TEACHER) > 0.001:
+    if (
+        not a.datadecide
+        and teacher is not None
+        and abs(evaluate(teacher, test) - TEACHER) > 0.001
+    ):
         raise RuntimeError("Teacher NLL mismatch")
     log(
         dict(
             step=0,
             initial_nll=initial["eval_nll"],
-            teacher_nll=TEACHER,
+            teacher_nll=teacher_nll,
             student_nll=student_nll,
             **initial,
         )
@@ -465,6 +490,9 @@ def main():
             adapter = link45.prepare(
                 student, teacher, train[offsets[: a.calibration]], a, rank, world
             )
+        if a.calibrate_only:
+            dist.destroy_process_group()
+            return
         torch.cuda.empty_cache()
     offsets = offsets[: a.sequences]
     model = (

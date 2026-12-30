@@ -24,10 +24,17 @@ case "$mode" in
     "$PY" -c 'import torch, transformers, wandb, pyarrow.parquet, numpy; print(torch.__version__, transformers.__version__, pyarrow.__version__, numpy.__version__)'
     exec "$PY" -u prepare.py "$ROOT";;
  d43-audit|d44-audit) set -- --experiment "${mode%-audit}" "$@"; entry=audit_grad.py; variant=grad;;
- d48)
+ d49-prepare)
+    exec "$PY" -u datadecide.py "$ROOT/datadecide-530m";;
+ d48|d49)
+    if [[ "$mode" == d49 ]]; then
+        test -f "$ROOT/datadecide-530m/pair.json" || { echo "Run d49-prepare first"; exit 1; }
+        set -- --datadecide "$@"
+        ROOT="$ROOT/datadecide-530m"
+    fi
     export OL_ROOT="$ROOT" CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7} HF_HUB_OFFLINE=1
     IFS=, read -ra dev <<< "$CUDA_VISIBLE_DEVICES"
-    [[ ${#dev[@]} == 8 ]] || { echo "D48 requires eight GPUs"; exit 1; }
+    [[ ${#dev[@]} == 8 ]] || { echo "This queue requires eight GPUs"; exit 1; }
     exec flock -n "$ROOT/.night48.lock" "$PY" -u night48.py "$@";;
  d47) entry=d47.py; variant=audit;;
  d46-baseline)
@@ -132,7 +139,7 @@ PYBENCH
  pilot) bash run.sh smoke && exec bash run.sh train "$@"; exit 1;;
  smoke) set -- --steps 2 --smoke "$@";;
  train) ;;
- *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|d37|d38|d39|d40|d42|d43|d43-audit|d44|d44-audit|d45|d46-baseline|d46|d47|d48|dolma-eval|diloco|bench-diloco|probe'; exit 2;;
+ *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|d37|d38|d39|d40|d42|d43|d43-audit|d44|d44-audit|d45|d46-baseline|d46|d47|d48|d49-prepare|d49|dolma-eval|diloco|bench-diloco|probe'; exit 2;;
 esac
 test -s "$ROOT/test.npy" || { echo 'Run prepare first'; exit 1; }
 export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}

@@ -14,6 +14,7 @@ import torch.nn.functional as F
 import delta
 import dolma
 import late
+import datadecide
 import link45 as link
 from train import load_transformers
 from features import blocks, feature
@@ -289,11 +290,14 @@ def main():
     if run is None:
         raise FileNotFoundError("Need a calibrated D46 run with components.pt")
     cfg = json.loads((run / "args.json").read_text())
-    mix, manifest = dolma.load(root)
+    dd = cfg.get("datadecide", False)
+    spec = datadecide if dd else late
+    hashes = datadecide.verified(root) if dd else late.LATE_HASHES
+    mix, manifest = dolma.load(root, datadecide.TOK if dd else None)
     ids = cfg["dolma_eval_ids"][: args.windows]
     prompts = json.loads((run / "prompt_ids.json").read_text())
     if (
-        cfg["pair"] != late.LATE_PAIR
+        cfg["pair"] != spec.LATE_PAIR
         or cfg["objective"] != "link_v02_top16"
         or cfg["smoke"]
         or cfg["train_sha256"] != manifest["sha256"]
@@ -307,7 +311,7 @@ def main():
     if rank == 0:
         args.out.mkdir()
         print(
-            "D46 source",
+            "Calibration source",
             run,
             "windows",
             len(ids),
@@ -315,10 +319,10 @@ def main():
             args.tokens,
             flush=True,
         )
-        for k, sha in late.LATE_HASHES.items():
+        for k, sha in hashes.items():
             if (
                 k.startswith(("teacher/", "student/"))
-                and late.digest(root / k.replace("student/", late.DIRECTORY + "/"))
+                and late.digest(root / k.replace("student/", spec.DIRECTORY + "/"))
                 != sha
             ):
                 raise ValueError(f"Unexpected checkpoint file {k}")
@@ -337,14 +341,14 @@ def main():
         factory.from_pretrained(
             root / k,
             local_files_only=True,
-            trust_remote_code=True,
+            trust_remote_code=not dd,
             dtype=torch.bfloat16,
             attn_implementation="sdpa",
         )
         .eval()
         .to(device)
         .requires_grad_(k != "teacher")
-        for k in (late.DIRECTORY, "teacher")
+        for k in (spec.DIRECTORY, "teacher")
     ]
     if rank == 0:
         dist.barrier()

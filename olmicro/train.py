@@ -246,7 +246,12 @@ def export(student, source, dest):
     tmp = dest.with_suffix(".partial")
     tmp.mkdir()
     try:
-        for name in HASHES:
+        assets = (
+            ("student/config.json", "student/tokenizer.json")
+            if getattr(getattr(student, "config", None), "model_type", None) == "llama"
+            else HASHES
+        )
+        for name in assets:
             if name.startswith("student/") and not name.endswith(".safetensors"):
                 shutil.copyfile(source / Path(name).name, tmp / Path(name).name)
         save_file(

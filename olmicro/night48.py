@@ -38,9 +38,11 @@ def scale(audit, mode):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.parse_args()
+    parser.add_argument("--datadecide", action="store_true")
+    dd = parser.parse_args().datadecide
+    name = "d49" if dd else "d48"
     root = Path(os.environ["OL_ROOT"]).resolve(strict=True)
-    out = root / "runs" / time.strftime("night-d48-%Y%m%d-%H%M%S")
+    out = root / "runs" / time.strftime(f"night-{name}-%Y%m%d-%H%M%S")
     out.mkdir()
     print(out, flush=True)
 
@@ -64,7 +66,30 @@ def main():
         with (out / (name + ".log")).open("w") as log:
             return subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT).returncode
 
-    if execute("audit", "d47.py", "--audit48"):
+    audit_flags = []
+    if dd:
+        if free() < 10:
+            raise RuntimeError("D49 needs 10 GiB free after preparation")
+        if execute(
+            "calibration",
+            "cpt.py",
+            "--datadecide",
+            "--calibrate-only",
+            "--link45",
+            "--late-student",
+            "--batch",
+            "64",
+            "--micro",
+            "8",
+            "--sequences",
+            "12800",
+            "--calibration",
+            "4096",
+            "--no-wandb",
+        ):
+            raise RuntimeError(f"Check {out}/calibration.log")
+        audit_flags = ["--run", str(out / "calibration")]
+    if execute("audit", "d47.py", "--audit48", *audit_flags):
         raise RuntimeError(f"Check {out}/audit.log")
     report = read(out / "audit/report.json")
     refs = read(out / "audit/references.json")
@@ -114,6 +139,7 @@ def main():
             "cpt.py",
             "--link45",
             "--late-student",
+            *(["--datadecide"] if dd else []),
             "--adapter",
             str(adapter),
             "--d48",
@@ -155,7 +181,7 @@ def main():
             or rows[-1]["step"] != 200
             or not (folder / "step_00200/checkpoint_complete").is_file()
         ):
-            raise ValueError("Inconsistent D48 run")
+            raise ValueError(f"Inconsistent {name} run")
         finals[mode] = windows[-1]
         best = min(rows, key=lambda row: row["dolma_nll"])
         result = dict(

@@ -36,6 +36,12 @@ class TestNight(unittest.TestCase):
             clean_rolling.clean(root)
 
     def test_queue(self):
+        self.queue(False)
+
+    def test_datadecide(self):
+        self.queue(True)
+
+    def queue(self, dd):
         import json
         import os
         from types import SimpleNamespace
@@ -47,7 +53,12 @@ class TestNight(unittest.TestCase):
             folder = Path(cmd[cmd.index("--out") + 1])
             folder.mkdir()
             seen.append(folder.name)
+            if folder.name == "calibration":
+                self.assertIn("--calibrate-only", cmd)
+                self.assertIn("--datadecide", cmd)
+                return SimpleNamespace(returncode=0)
             if folder.name == "audit":
+                self.assertEqual("--run" in cmd, dd)
                 refs = {key: [1, 2] for key in ("student", "teacher", "merge", "ids")}
                 (folder / "references.json").write_text(json.dumps(refs))
                 keys = ["top16", *modes[:-1], "pca.attention"]
@@ -65,6 +76,7 @@ class TestNight(unittest.TestCase):
                     )
                 )
             else:
+                self.assertEqual("--datadecide" in cmd, dd)
                 (folder / "args.json").write_text('{"dolma_eval_ids":[1,2]}')
                 (folder / "metrics.jsonl").write_text(
                     '{"step":200,"dolma_nll":2,"dolma_ppl":7.39}'
@@ -79,7 +91,7 @@ class TestNight(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as tmp,
             patch.dict(os.environ, OL_ROOT=tmp),
-            patch("sys.argv", ["night48.py"]),
+            patch("sys.argv", ["night48.py"] + (["--datadecide"] if dd else [])),
             patch("night48.subprocess.run", side_effect=execute),
             patch(
                 "night48.shutil.disk_usage",
@@ -88,7 +100,7 @@ class TestNight(unittest.TestCase):
         ):
             (Path(tmp) / "runs").mkdir()
             night48.main()
-            self.assertEqual(seen, ["audit", *modes])
+            self.assertEqual(seen, (["calibration"] if dd else []) + ["audit", *modes])
             summary = night48.read(next(Path(tmp).glob("runs/*/summary.json")))
             for mode in modes[:-1]:
                 self.assertEqual(summary[mode]["vs_control"], dict(delta=1, se=0))
