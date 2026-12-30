@@ -180,7 +180,17 @@ def main():
     p.add_argument("--delta-map")
     p.add_argument("--debiased", action="store_true")
     p.add_argument("--delta-alpha", type=float, default=0.5)
+    p.add_argument("--d48", choices=["control", "delta", "direct", "pca", "channels"])
+    p.add_argument("--adapter")
+    p.add_argument("--geometry-weight", type=float, default=1.0)
     a = p.parse_args()
+    if a.d48 and not (
+        a.link45
+        and a.late_student
+        and a.adapter
+        and 0 < a.geometry_weight < float("inf")
+    ):
+        p.error("D48 needs late Link, D46 adapter and finite positive weight")
     if a.late_student and not a.link45:
         p.error("Late student requires Link")
     student_dir = late.DIRECTORY if a.late_student else "student"
@@ -309,7 +319,9 @@ def main():
             root=str(a.root),
             out=str(a.out),
             world_size=world,
-            objective="link_v02_top16"
+            objective="d48_" + a.d48
+            if a.d48
+            else "link_v02_top16"
             if a.link45
             else "delta_cka_reverse_kl"
             if a.delta_map
@@ -409,6 +421,9 @@ def main():
         if logit_kd or a.link45:
             current = reference if initial_step else dolma_values(student)
             result.update(eval_dolma.dolma_metrics(current, reference, teacher_dolma))
+            if a.d48 and rank == 0:
+                with (a.out / "windows.jsonl").open("a") as f:
+                    print(json.dumps(current.tolist(), allow_nan=False), file=f)
         return result
 
     initial = validate(initial_step=True)
@@ -438,9 +453,18 @@ def main():
         )
         if rank == 0:
             (a.out / "prompt_ids.json").write_text(json.dumps(offsets.tolist()))
-        adapter = link45.prepare(
-            student, teacher, train[offsets[: a.calibration]], a, rank, world
-        )
+        if a.d48:
+            import d48
+
+            adapter = d48.prepare(
+                student, a.root, Path(a.adapter), a.d48, a.geometry_weight
+            )
+            if adapter.left["digest"] != os.environ["D48_SHA"]:
+                raise ValueError("Adapter changed after audit")
+        else:
+            adapter = link45.prepare(
+                student, teacher, train[offsets[: a.calibration]], a, rank, world
+            )
         torch.cuda.empty_cache()
     offsets = offsets[: a.sequences]
     model = (
@@ -605,6 +629,15 @@ def main():
                 bench_outer_seconds=bench_sync,
                 bench_tokens_per_second=a.bench_steps * a.batch * a.length / duration,
             )
+        if a.d48 and "D48_STOP" in os.environ:
+            stop = torch.tensor(
+                int(rank == 0 and time.monotonic() >= float(os.environ["D48_STOP"])),
+                device="cuda",
+            )
+            dist.broadcast(stop, src=0)
+            if stop.item():
+                row["time_limit_reached"] = True
+                a.steps = step
         early = step == a.local_steps if outer else step in (1, 5)
         if not a.bench_steps and (early or step == a.steps or step % a.eval_every == 0):
             row.update(validate())
@@ -617,6 +650,8 @@ def main():
             if rank == 0:
                 save_step(student, a, step)
             dist.barrier()
+        if step == a.steps:
+            break
     if wb:
         wb.finish()
     dist.destroy_process_group()

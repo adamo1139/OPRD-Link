@@ -23,7 +23,7 @@ from link_v2 import local_output
 ALPHAS = (0, 0.1, 0.25, 0.5, 0.75, 1)
 
 
-def objectives(s, t, window, left, right, vocab, fixed, opt):
+def objectives(s, t, window, left, right, vocab, fixed, opt, audit48=False):
     device = window.device
     n = len(window) - 1
     rows = [dict(ids=window[:-1].tolist(), start=1, positions=list(range(n)))]
@@ -52,6 +52,17 @@ def objectives(s, t, window, left, right, vocab, fixed, opt):
         reverse_kl=(q.exp() * (q - p)).sum(-1).mean(),
         top16=(qs.exp() * (qs - ps)).sum(-1).mean(),
     )
+    if audit48:
+        import d48
+
+        for mode in d48.MODES[1:]:
+            losses[mode] = (
+                d48.geometry(
+                    mode, states, aux, fixed["states"], fixed["aux"], left, right
+                )[0]
+                / n
+            )
+        return losses
     layers = blocks(s)
     depth = len(layers)
     for k, key in enumerate(link.SIGNALS):
@@ -161,7 +172,7 @@ def interpolate(params, base, target, a):
                 dest.copy_(x.float().lerp(y.float(), a))
 
 
-def probe(s, t, window, left, right, vocab, opt):
+def probe(s, t, window, left, right, vocab, opt, audit48=False):
     sp, tp = dict(s.named_parameters()), dict(t.named_parameters())
     if sp.keys() != tp.keys() or any(sp[k].shape != tp[k].shape for k in sp):
         raise ValueError("Parameter mismatch")
@@ -174,7 +185,9 @@ def probe(s, t, window, left, right, vocab, opt):
         for a in ALPHAS:
             interpolate(params, base, target, a)
             with torch.set_grad_enabled(a in (0, 1)):
-                losses = objectives(s, t, window, left, right, vocab, fixed, opt)
+                losses = objectives(
+                    s, t, window, left, right, vocab, fixed, opt, audit48
+                )
                 row = dict(
                     loss=dict(
                         zip(
@@ -246,6 +259,7 @@ def main():
     parser.add_argument("--run", type=Path)
     parser.add_argument("--windows", type=int, default=16)
     parser.add_argument("--tokens", type=int, default=256)
+    parser.add_argument("--audit48", action="store_true")
     args = parser.parse_args()
     rank = int(os.environ["LOCAL_RANK"])
     device = torch.device("cuda", rank)
@@ -330,11 +344,51 @@ def main():
         )
         for role in ("student", "teacher")
     ]
+    if args.audit48:
+        import eval_dolma
+
+        all_ids = cfg["dolma_eval_ids"]
+        if len(set(all_ids)) != 512 or set(all_ids).intersection(prompts):
+            raise ValueError("Expected 512 held-out windows")
+        ids = prompts[: args.windows]
+        if len(set(ids)) != args.windows or args.windows > cfg["calibration"]:
+            raise ValueError("Insufficient D46 calibration windows")
+        windows = torch.as_tensor(
+            mix[all_ids[rank::world]], device=device, dtype=torch.long
+        )
+
+        def score(net):
+            return eval_dolma.gather_nll(net, windows, len(all_ids), rank, world)
+
+        base = score(s)
+        teacher = score(t)
+        params = list(s.parameters())
+        original = [p.detach().clone() for p in params]
+        target = [dict(t.named_parameters())[k] for k, _ in s.named_parameters()]
+        interpolate(params, original, target, 0.5)
+        merge = score(s)
+        interpolate(params, original, target, 0)
+        del original
+        if rank == 0:
+            refs = dict(
+                ids=all_ids,
+                student=base.tolist(),
+                teacher=teacher.tolist(),
+                merge=merge.tolist(),
+            )
+            (args.out / "references.json").write_text(json.dumps(refs, allow_nan=False))
+            print(
+                "Full Dolma merge",
+                eval_dolma.dolma_metrics(merge, base, teacher.mean().item()),
+                flush=True,
+            )
     for idx in ids[rank::world]:
         window = torch.as_tensor(
             mix[idx, : args.tokens + 1], device=device, dtype=torch.long
         )
-        result = probe(s, t, window, left, right, vocab, cfg["link_options"])
+        result = probe(
+            s, t, window, left, right, vocab, cfg["link_options"], args.audit48
+        )
         (args.out / f"window-{idx}.json").write_text(
             json.dumps(result, allow_nan=False)
         )
@@ -345,6 +399,7 @@ def main():
             [json.loads((args.out / f"window-{i}.json").read_text()) for i in ids]
         )
         report = dict(
+            audit48=args.audit48,
             source=str(run),
             pair=cfg["pair"],
             adapter_sha256=left["digest"],

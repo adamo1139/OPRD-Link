@@ -126,8 +126,19 @@ def endpoint_ids(rows, support, vocab, opts, seed):
 
 
 class Link(torch.nn.Module):
-    def __init__(self, student, left, right, vocab, options=OPTIONS):
+    def __init__(
+        self,
+        student,
+        left,
+        right,
+        vocab,
+        options=OPTIONS,
+        *,
+        d48_mode=None,
+        d48_weight=1.0,
+    ):
         super().__init__()
+        self.d48_mode, self.d48_weight = d48_mode, d48_weight
         self.student = student
         student.offset = 0
         student.lm_head.opd_chunk_tokens = 128
@@ -143,7 +154,9 @@ class Link(torch.nn.Module):
         samples = endpoint_ids(rows, support, self.vocab, self.opts, seed)
         with torch.no_grad():
             ts, aux, last, _ = capture(teacher, rows, device, extras=True)
-            targets = targets_for(ts, self.right, aux)
+            ta = aux
+            if not self.d48_mode:
+                targets = targets_for(ts, self.right, aux)
             scores = torch.cat(
                 [
                     teacher.lm_head(x).gather(1, c).float()
@@ -152,11 +165,28 @@ class Link(torch.nn.Module):
                     )
                 ]
             )
-            del ts, aux, last
-        states, aux, h, _ = capture(self.student, rows, device, components=True)
-        geom, stats = components(
-            self.student, states, aux, [dict(z=targets)], self.left, self.opts, device
-        )
+            del aux, last
+            if not self.d48_mode:
+                del ts, ta
+        if self.d48_mode:
+            import d48
+
+            states, aux, h, _ = capture(self.student, rows, device, extras=True)
+            geom, stats = d48.geometry(
+                self.d48_mode, states, aux, ts, ta, self.left, self.right
+            )
+            geom = geom * self.d48_weight
+        else:
+            states, aux, h, _ = capture(self.student, rows, device, components=True)
+            geom, stats = components(
+                self.student,
+                states,
+                aux,
+                [dict(z=targets)],
+                self.left,
+                self.opts,
+                device,
+            )
         kl, _ = top16_loss(
             self.student.lm_head,
             h[b, pos],

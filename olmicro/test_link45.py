@@ -101,6 +101,26 @@ class TestLink45(unittest.TestCase):
                 link.load_link(path, k, "cpu", components=True)
                 for k in ("student", "teacher")
             ]
+        import d48
+
+        audit = d47.probe(s, t, ids[0], *adapters, list(range(125)), opts, True)
+        for mode in d48.MODES:
+            if mode != "control":
+                self.assertEqual(audit["1"]["loss"][mode], 0.0)
+                self.assertEqual(audit["1"]["grad"][mode]["all"]["norm"], 0.0)
+                self.assertGreater(audit["0"]["grad"][mode]["all"]["norm"], 0.0)
+            s.zero_grad(set_to_none=True)
+            kd = link.Link(s, left, right, list(range(125)), opts, d48_mode=mode)
+            obj, info = kd(t, ids, mask, top, 12)
+            obj.backward()
+            self.assertTrue(
+                all(
+                    p.grad is not None and torch.isfinite(p.grad).all()
+                    for p in s.parameters()
+                )
+            )
+            self.assertEqual(info["link_loss"].item() == 0, mode == "control")
+        s.zero_grad(set_to_none=True)
         kd = link.Link(s, left, right, list(range(125)), opts)
         loss, stats = kd(t, ids, mask, top, 12)
         loss.backward()

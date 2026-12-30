@@ -254,3 +254,36 @@ or the local FFN stop-gradient. A sampled segment cannot prove a minimum.
 See `report.json` under `mean_per_window → 0 or 1 → grad → loss name` for
 layer and parameter group results. Undefined cosines are null and omitted
 from means. Individual window files allow paired comparisons.
+
+### D48 — eight-hour late Olmicro queue
+
+Use `bash olmicro/run.sh d48 --clean-rolling` on rigga. Omit the flag to
+keep all old weights. Cleanup removes the latest rolling weights, marker
+and latest symlink only for completed D40–D46 training runs with a later
+final export of matching file size and tensor shapes. These intermediate
+weights are not backed up by this command. No model uploads. Keep the
+D46 adapter, original checkpoints and Dolma mix. Five final BF16 exports
+take roughly 8 GiB. The runner checks for 4 GiB free before each job.
+
+The audit uses 16 D46 calibration prefixes for interpolation and gradients.
+It also scores the unmodified late student, teacher and 50/50 weight merge
+on all 512 reserved Dolma windows of 2048 predictions. Each independent
+run starts at the late student with the same seed, 64 prompts/update, 128
+prefix tokens, up to 256 generated tokens, AdamW peak LR 5e-6 and 200
+updates. All runs keep D46 top-16 and embedding/head relations. Control
+omits block losses. Delta compares block updates globally and in contiguous
+groups of eight. Direct compares hidden, attention and FFN outputs. PCA uses
+the same frozen teacher centering and projection for both sides. Channels
+adds D46 diagonal permutation indices applied to both teacher-basis
+projections. These are reused groupings originally fitted in student
+coordinates. All comparisons use corresponding blocks with full gradients.
+The geometry coefficient is fixed to half the ratio of mean top-16 to
+geometry gradient norms on the audit sample, capped at 10. Actual rollout
+gradient shares may differ.
+
+Inspect `runs/night-d48-*/summary.json` and the per-job logs alongside it.
+Negative paired differences favor the run. SE measures window variation.
+Best step includes step zero and is descriptive. Only final weights are
+saved. A soft stop requests a final evaluation and export near the deadline.
+The hard timeout can interrupt a stalled job. A failed training process is
+logged and the queue proceeds while there is time and disk space.
