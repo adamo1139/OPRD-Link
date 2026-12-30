@@ -12,7 +12,8 @@ from train import load_transformers
 
 DIRECTORY = "student"
 TOK = "30d71356c5ba154006df5bbb4a0583fc434525ceeb2f27a7d8a237ce5db26dc6"
-SMALL = os.environ.get("DD_SIZE", "300m") == "300m"
+SIZE = os.environ.get("DD_SIZE", "300m")
+SMALL = SIZE != "530m"
 CONFIG = (
     "a0104f691ec7a7f6ccd3fb94aa55f4da01e5f5d74e38776825d1dcb3a81c67cd"
     if SMALL
@@ -61,6 +62,25 @@ LATE_PAIR = (
         ),
     )
 )
+
+
+D51 = {
+    "300m-38750": point(
+        38750,
+        "ea16d9c2f7234d7a342b64c1d62b5910574254a6",
+        "9d7fb682fa6141ab971a2dff41f247bd80a9533c29eea37fd020d7472445a8b6",
+    ),
+    "300m-31250": point(
+        31250,
+        "e8b07659747686d1cc234e7434b0c9b81b811256",
+        "687edbce7abbfa1349c182cfe04722347cfdd0b7ec4caa6c217c8e4735e0c063",
+    ),
+}
+BASE_PAIR = LATE_PAIR
+if SIZE in D51:
+    LATE_PAIR = dict(BASE_PAIR, student=D51[SIZE])
+elif SIZE not in ("300m", "530m"):
+    raise ValueError(f"Unknown DataDecide size {SIZE}")
 
 
 def fetch(url, path, sha):
@@ -163,7 +183,25 @@ def prepare(root):
     root.mkdir(exist_ok=True, parents=True)
     (root / "runs").mkdir(exist_ok=True)
     hashes = {}
-    for role in ("student", "teacher"):
+    if SIZE in D51:
+        base = root.parent / "datadecide-300m"
+        info = json.loads((base / "pair.json").read_text())
+        if info["pair"] != BASE_PAIR or root.name != "datadecide-" + SIZE:
+            raise ValueError(
+                "Expected the original D49 teacher and an isolated D51 root"
+            )
+        for name in ("teacher", "test.npy", dolma.NAME + ".npy", dolma.NAME + ".json"):
+            path = root / name
+            if not path.exists():
+                path.symlink_to((base / name).resolve(strict=True))
+            if not path.samefile(base / name):
+                raise ValueError(f"Wrong shared D49 input: {path}")
+        for name, sha in info["hashes"].items():
+            if name.startswith("teacher/") or name == "test.npy":
+                if digest(root / name) != sha:
+                    raise ValueError(f"Changed D49 input: {name}")
+                hashes[name] = sha
+    for role in ("student",) if SIZE in D51 else ("student", "teacher"):
         folder = root / role
         folder.mkdir(exist_ok=True)
         spec = LATE_PAIR[role]
@@ -197,6 +235,13 @@ def prepare(root):
             raise ValueError(f"Invalid conversion in {folder}")
         for name in ("config.json", "model.safetensors", "tokenizer.json"):
             hashes[role + "/" + name] = digest(folder / name)
+    if SIZE in D51:
+        dolma.load(root, TOK)
+        (root / "pair.json").write_text(
+            json.dumps(dict(pair=LATE_PAIR, hashes=hashes), indent=2)
+        )
+        print("D51 ready", root, LATE_PAIR, flush=True)
+        return
     wiki = root / "wiki.parquet"
     if (
         not wiki.exists()

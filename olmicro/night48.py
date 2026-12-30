@@ -44,7 +44,11 @@ def main():
     dd = args.datadecide
     if args.reuse_calibration and not dd:
         parser.error("--reuse-calibration requires D49")
-    name = "d49" if dd else "d48"
+    run(dd, args.reuse_calibration)
+
+
+def run(dd, reuse_calibration=None, *, d51=False):
+    name = "d51" if d51 else "d49" if dd else "d48"
     root = Path(os.environ["OL_ROOT"]).resolve(strict=True)
     out = root / "runs" / time.strftime(f"night-{name}-%Y%m%d-%H%M%S")
     out.mkdir()
@@ -80,16 +84,16 @@ def main():
 
     audit_flags = []
     if dd:
-        if free() < 10:
-            raise RuntimeError("D49 needs 10 GiB free after preparation")
+        if free() < (4 if d51 else 10):
+            raise RuntimeError("Insufficient disk space after preparation")
         calibration = out / "calibration"
-        if args.reuse_calibration:
-            calibration = args.reuse_calibration.resolve(strict=True)
+        if reuse_calibration:
+            calibration = reuse_calibration.resolve(strict=True)
             if (
                 calibration.parent.parent != root / "runs"
                 or calibration.name != "calibration"
             ):
-                parser.error(
+                raise ValueError(
                     "Select a calibration directory under this D49 model's runs"
                 )
             cfg = read(calibration / "args.json")
@@ -102,7 +106,7 @@ def main():
                 and (calibration / "components.pt").is_file()
                 and (calibration / "plans.json").is_file()
             ):
-                parser.error("Incomplete or incompatible D49 calibration")
+                raise ValueError("Incomplete or incompatible D49 calibration")
             print("Reusing", calibration, flush=True)
         elif execute(
             "calibration",
@@ -148,7 +152,7 @@ def main():
     record("audit", str(out / "audit/report.json"))
     print(summary["references"], flush=True)
     finals = {}
-    for mode in MODES:
+    for mode in ("channels",) if d51 else MODES:
         if free() < 4:
             record(mode, dict(skipped="low disk space"))
             break
@@ -167,13 +171,14 @@ def main():
         ):
             record(mode, dict(skipped="teacher fixed point check failed"))
             continue
-        weight = scale(audit, mode)
+        weight = 1.0 if d51 else scale(audit, mode)
         code = execute(
             mode,
             "cpt.py",
             "--link45",
             "--late-student",
             *(["--datadecide"] if dd else []),
+            *(["--d51"] if d51 else []),
             "--adapter",
             str(adapter),
             "--d48",
@@ -181,7 +186,7 @@ def main():
             "--geometry-weight",
             str(weight),
             "--lr",
-            "5e-6",
+            "2e-5" if d51 else "5e-6",
             "--batch",
             "64",
             "--micro",
@@ -193,7 +198,7 @@ def main():
             "--eval-every",
             "20",
             "--rolling-every",
-            "0",
+            "50" if d51 else "0",
         )
         folder = out / mode
         if code:
@@ -246,6 +251,7 @@ def main():
         if isinstance(r, dict)
     ):
         raise SystemExit(1)
+    return summary
 
 
 if __name__ == "__main__":

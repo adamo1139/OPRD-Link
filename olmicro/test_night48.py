@@ -44,7 +44,37 @@ class TestNight(unittest.TestCase):
     def test_reuse(self):
         self.queue(True, True)
 
-    def queue(self, dd, reuse=False):
+    def test_d51_queue(self):
+        self.queue(True, d51=True)
+
+    def test_d51_gate(self):
+        import d51
+        import os
+        from types import SimpleNamespace
+
+        for delta, count in [(-0.005, 2), (-0.001, 1), (0.001, 1)]:
+            summary = dict(
+                channels=dict(step=200, vs_student=dict(delta=delta, se=0.001))
+            )
+            with (
+                tempfile.TemporaryDirectory() as tmp,
+                patch.dict(os.environ, OL_ROOT=tmp),
+                patch(
+                    "d51.shutil.disk_usage",
+                    return_value=SimpleNamespace(free=12 * 2**30),
+                ),
+                patch("d51.subprocess.run") as prep,
+                patch("d51.run", return_value=summary) as train,
+            ):
+                d51.main()
+                self.assertEqual(prep.call_count, count)
+                self.assertEqual(train.call_count, count)
+                self.assertEqual(
+                    [Path(c.args[0][-1]).name for c in prep.call_args_list],
+                    ["datadecide-300m-38750", "datadecide-300m-31250"][:count],
+                )
+
+    def queue(self, dd, reuse=False, d51=False):
         import json
         import os
         from types import SimpleNamespace
@@ -56,6 +86,20 @@ class TestNight(unittest.TestCase):
             folder = Path(cmd[cmd.index("--out") + 1])
             folder.mkdir()
             seen.append(folder.name)
+            if d51:
+                from torch.distributed.run import get_args_parser
+
+                self.assertEqual(
+                    get_args_parser().parse_args(cmd[3:]).training_script_args, cmd[6:]
+                )
+                if folder.name == "channels":
+                    self.assertIn("--d51", cmd)
+                    for key, value in [
+                        ("--lr", "2e-5"),
+                        ("--sequences", "12800"),
+                        ("--rolling-every", "50"),
+                    ]:
+                        self.assertEqual(cmd[cmd.index(key) + 1], value)
             if folder.name == "calibration":
                 self.assertIn("--calibrate-only", cmd)
                 self.assertIn("--datadecide", cmd)
@@ -131,6 +175,11 @@ class TestNight(unittest.TestCase):
                     )
                 )
                 sys.argv.extend(["--reuse-calibration", str(source)])
+            if d51:
+                result = night48.run(True, d51=True)
+                self.assertEqual(seen, ["calibration", "audit", "channels"])
+                self.assertEqual(result["channels"]["weight"], 1)
+                return
             night48.main()
             self.assertEqual(
                 seen, (["calibration"] if dd and not reuse else []) + ["audit", *modes]

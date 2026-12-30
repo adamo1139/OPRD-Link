@@ -381,3 +381,31 @@ every 20 updates. D49 used a different LR and warmup, so a comparison at step 20
 combines objective and schedule changes.
 Keep one rolling export every 50 updates and the final step_01000.
 Exports contain model weights and inference assets only.
+
+### D51 — wider DataDecide 300M checkpoint gaps
+
+Run `bash olmicro/run.sh d51` in the same rigga environment. Keep the
+D49 datadecide-300m directory available. Each pair gets a separate root,
+a newly converted student, fresh calibration, audit and 50/50 weight merge
+baseline. The teacher and evaluation data are shared by symlink. Allow
+6 GiB free before preparing each pair. The queue retains the last rolling
+export (150), the final export (200) and logs under each root.
+
+The teacher stays at step 45787. Doubling the distance from step 42500
+targets 39213. The nearest published seed-default checkpoint is
+[38750](https://huggingface.co/allenai/DataDecide-dolma1_7-300M/tree/step38750-seed-default).
+Doubling that actual distance targets 31713, closest to
+[31250](https://huggingface.co/allenai/DataDecide-dolma1_7-300M/tree/step31250-seed-default).
+The second job runs only if the step 200 Dolma NLL improves over its own
+starting student by more than two paired standard errors across 512 windows.
+This is a screening rule for a single training seed.
+
+Each job repeats the first 200 steps of the D50-A recipe with seed 221.
+Channels compares corresponding blocks. It projects both sides into the
+teacher PCA basis and compares direction, log norm and local directions
+in four groupings of 32 groups of eight dimensions. Procrustes informs
+the groupings during calibration. Training uses no cross-layer transport
+or explicit rotation of the student vectors. The final RMSNorm and head
+losses remain active. Compare each job with D50-A at step 200 (30.03%
+of the Dolma gap closed). Each summary is in
+`datadecide-300m-*/runs/night-d51-*/summary.json`.

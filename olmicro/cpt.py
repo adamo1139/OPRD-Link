@@ -187,11 +187,21 @@ def main():
     p.add_argument("--delta-alpha", type=float, default=0.5)
     p.add_argument("--d48", choices=["control", "delta", "direct", "pca", "channels"])
     p.add_argument("--d50-a", type=Path, help="D49 run directory")
+    p.add_argument("--d51", action="store_true")
     p.add_argument("--adapter")
     p.add_argument("--geometry-weight", type=float, default=1.0)
     p.add_argument("--datadecide", action="store_true")
     p.add_argument("--calibrate-only", action="store_true")
     a = p.parse_args()
+    if a.d51 and not (
+        a.datadecide
+        and datadecide.SIZE in datadecide.D51
+        and a.d48 == "channels"
+        and a.geometry_weight == 1
+        and not a.d50_a
+    ):
+        p.error("D51 requires a new DataDecide pair and unit Channels weight")
+    channels_head_norm = bool(a.d50_a or a.d51)
     if a.d50_a:
         if not (
             a.datadecide
@@ -226,7 +236,7 @@ def main():
     if a.delta_map and (a.flex_kd or not 0 <= a.delta_alpha < float("inf")):
         p.error("Invalid Delta CKA options")
     logit_kd = a.flex_kd or bool(a.delta_map)
-    a.warmup_steps = 20 if a.d50_a else (0 if logit_kd else 5)
+    a.warmup_steps = 20 if channels_head_norm else (0 if logit_kd else 5)
     if a.link45 and (
         logit_kd
         or a.offline_rd
@@ -375,7 +385,9 @@ def main():
             root=str(a.root),
             out=str(a.out),
             world_size=world,
-            objective="d50_a_channels_head_norm"
+            objective="d51_channels_head_norm"
+            if a.d51
+            else "d50_a_channels_head_norm"
             if a.d50_a
             else ("d49_" if a.datadecide else "d48_") + a.d48
             if a.d48
@@ -392,7 +404,7 @@ def main():
             train_sha256=manifest["sha256"],
             test_sha256=digest(a.root / "test.npy"),
         )
-        if a.d50_a:
+        if channels_head_norm:
             meta["link_options"] = dict(
                 a.link_options, embedding_weight=0, final_norm_weight=1, top16_weight=0
             )
@@ -538,7 +550,7 @@ def main():
                 Path(a.adapter),
                 a.d48,
                 a.geometry_weight,
-                d50_a=bool(a.d50_a),
+                d50_a=channels_head_norm,
             )
             expected = a.adapter_sha256 if a.d50_a else os.environ["D48_SHA"]
             if any(
@@ -622,17 +634,18 @@ def main():
             model.zero_grad(set_to_none=True)
             objective, info = model(teacher, tokens, valid, support, a.seed + step)
             objective.backward()
-            if a.d50_a and step == 1:
+            if channels_head_norm and step == 1:
                 missing = [
                     k
                     for k, p in student.named_parameters()
                     if not p.requires_grad or p.grad is None
                 ]
                 if missing:
-                    raise RuntimeError(f"Missing D50-A gradients: {missing}")
+                    raise RuntimeError(f"Missing Channels gradients: {missing}")
                 if rank == 0:
                     print(
-                        "D50-A gradients present for all student parameters", flush=True
+                        "Channels gradients present for all student parameters",
+                        flush=True,
                     )
             for x, m in zip(params, masters, strict=True):
                 m.grad = x.grad.float()
