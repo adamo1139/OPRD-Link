@@ -547,32 +547,6 @@ A versus B changes grouping and the number of views. C versus D changes
 centering, basis and retained width. Compare D and E separately to D51-A
 to isolate grouping and removal of the global terms respectively.
 
-### Proposed OPRD-Link v0.6
-
-The proposed cross-architecture path is separate from the D52 controls.
-Use paired calibration contexts and record the residual stream after every
-block. For each model and layer, cache normalized hidden states at the same
-anchor positions in its own width. Represent each new token by its cosine
-similarities to those anchors. This keeps coordinate indices tied to contexts
-across architectures. Start with at least max(student width, teacher width)
-anchors, check effective rank and coverage on held-out contexts, and stream
-anchor groups to bound peak memory. Reuse fixed banks during a run.
-
-Fit a sparse depth map on held-out calibration examples with debiased CKA
-and a soft depth prior. Score a few teacher layers per student layer,
-normalize weights per student layer and monitor coverage on both sides.
-Compute distances separately per edge before averaging. Retain the identity
-mapping as a test for nearby checkpoints. Apply global and grouped cosine
-to anchor profiles per valid response position. Compare relative activation
-norms using each layer's calibration RMS. Supervise final normalized states
-in the same relational space. Head row relations need shared token identities.
-Start with a shared tokenizer. Different tokenizers require a separate
-alignment experiment using common text boundaries and shared string targets.
-
-Gate on paired NLL versus output-only and D51-A, anchor rank, per-layer
-gradients, throughput and peak memory. Then test different widths, depths,
-seeds and dense/MoE pairs separately. No cross-model result is implied by D52.
-
 ### D53 teacher centering and projection width
 
 Before training, use the Olmicro environment to run
@@ -600,3 +574,38 @@ keeps the original 256 columns and diagonalizes covariance in the remaining
 orthogonal subspace. This is a nested extension using fresh samples.
 Both wide runs share one cached basis and log its digest. Four random
 groupings per block use the D52 seed. Group indices match at equal width.
+
+### D54 — OPRD-Link v0.6 on DataDecide 300M
+
+Run `bash olmicro/run.sh d54` from the repository root on rigga with the
+original D49 audit, PCA calibration, prompt list and data. Allow at least
+4 GiB free. The first run tests diagonal layer pairing for 50 updates.
+The second starts from the same original student and reuses the saved
+anchors. Its only objective change is the layer map. Each student block
+matches up to three teacher blocks by U-CKA with a relative depth penalty
+of 0.25 and softmax temperature 0.05. See `mapping.json` for weights,
+teacher coverage and anchor participation ratios.
+
+Use 1,024 paired response positions from 128 rollouts and estimate U-CKA
+on 512 positions from 64 other rollouts. Each side uses its own fixed
+centered D49 PCA (256 dimensions per block). For every valid response
+token at every block, compare cosine similarities to the paired anchors
+globally and in four fixed random partitions of eight anchors per group.
+Add squared log relative norm error with weight 0.1. Average losses over
+edges by map weight and equally over blocks. Use full-width centered
+anchor profiles at final norm with global and radial terms, plus sampled
+head row relation MSE with weight 50. All student weights train. The
+relational loss supports different depths and widths. This launcher tests
+a single shared-tokenizer pair.
+
+Both runs use batch 64, seed 221, 128 prompt and up to 256 generated
+tokens, 20 warmup steps and peak LR 2e-5. Reshuffle training windows
+after each pass while excluding the same Dolma validation windows.
+The long loop budgets eight hours including evaluations and saves, with
+a one-minute reserve for shutdown and a 10,000-step ceiling. Startup
+and the pilot are extra. Evaluate at steps 1, 5, then every 10 (pilot)
+or 50 (long) and at completion. Record the first evaluation reaching
+80% of the student-to-teacher Dolma NLL gap and continue training.
+The long run keeps `best/latest`, `rolling/latest` every 100 updates
+and the final export. Read `summary.json` and `comparison.json` for
+best and final results and paired differences at step 50.

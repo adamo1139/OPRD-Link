@@ -254,6 +254,39 @@ class TestDataDecide(unittest.TestCase):
                 distances["native-random"], distances["native-random-local"]
             )
             self.assertGreater(distances["hidden"], distances["pca-local"])
+            import link06
+            from unittest.mock import patch
+
+            config = SimpleNamespace(
+                seed=221,
+                prefix=8,
+                response=16,
+                link06="diagonal",
+                out=root,
+                anchor_source=None,
+            )
+            net = link45.Link(
+                s, dict(left), dict(right), vocab, opts, d48_mode="channels", d50_a=True
+            )
+            with patch.object(link06.dist, "barrier"):
+                link06.prepare(net, t, torch.randint(100, (192, 8)), config, 0)
+            for mode in ("diagonal", "ucka"):
+                if mode == "ucka":
+                    data = torch.load(root / "anchors.pt", weights_only=True)
+                    net.left["edges"] = [
+                        list(enumerate(row))
+                        for row in link06.soft_map(data["cka"]).tolist()
+                    ]
+                s.zero_grad(set_to_none=True)
+                loss, stats = net(t, ids, mask, top, 221)
+                loss.backward()
+                for name, p in s.named_parameters():
+                    self.assertTrue(
+                        p.grad is not None
+                        and torch.isfinite(p.grad).all()
+                        and p.grad.abs().sum() > 0,
+                        (mode, name),
+                    )
             import white_dd
             import link_v3
 

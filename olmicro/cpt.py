@@ -194,6 +194,9 @@ def main():
         "--white-geometry",
         choices=["v03", "v04", "v04-var", "v04-cov", "output", "v05", "v05-balanced"],
     )
+    p.add_argument("--link06", choices=["diagonal", "ucka"])
+    p.add_argument("--budget-seconds", type=int, default=0)
+    p.add_argument("--anchor-source", type=Path)
     p.add_argument("--channel-ablation")
     p.add_argument("--d51", action="store_true")
     p.add_argument("--adapter")
@@ -201,6 +204,24 @@ def main():
     p.add_argument("--datadecide", action="store_true")
     p.add_argument("--calibrate-only", action="store_true")
     a = p.parse_args()
+    if a.link06:
+        import link06
+
+        if not (
+            a.d50_a
+            and a.datadecide
+            and a.calibration == 4096
+            and datadecide.SIZE == "300m"
+            and a.batch == 64
+            and a.seed == 221
+            and not a.channel_ablation
+            and not a.smoke
+        ):
+            p.error("Link v0.6 requires the original DataDecide 300M experiment")
+        if a.anchor_source:
+            a.anchor_source = str(a.anchor_source.resolve(strict=True))
+    elif a.anchor_source or a.budget_seconds:
+        p.error("Link v0.6 options need --link06")
     if a.channel_ablation:
         import d48
 
@@ -337,7 +358,7 @@ def main():
         p.error(
             "Check positive settings and divisibility of batch and sequences by world size"
         )
-    if a.length != dolma.LENGTH or a.sequences > dolma.COUNT:
+    if a.length != dolma.LENGTH or (a.sequences > dolma.COUNT and not a.link06):
         p.error(
             f"D38 requires length {dolma.LENGTH} and at most {dolma.COUNT} sequences"
         )
@@ -351,7 +372,7 @@ def main():
             or a.calibration % world
             or not world
             <= a.calibration
-            <= (4096 if a.channel_ablation else a.sequences)
+            <= (4096 if a.channel_ablation or a.link06 else a.sequences)
             or not 0 <= a.flex_alpha < float("inf")
         ):
             p.error(
@@ -450,6 +471,8 @@ def main():
             if a.white_geometry
             else "datadecide_full_link_v02_top16"
             if a.full_link_source
+            else "link06_" + a.link06
+            if a.link06
             else "d51_channels_head_norm"
             if a.d51
             else "d53_ablation_" + a.channel_ablation
@@ -491,6 +514,18 @@ def main():
         if channels_head_norm:
             meta["link_options"] = dict(
                 a.link_options, embedding_weight=0, final_norm_weight=1, top16_weight=0
+            )
+        if a.link06:
+            meta["link_options"] = dict(
+                dim=256,
+                anchors=1024,
+                groups=4,
+                channel=8,
+                head_weight=50,
+                final_norm_weight=1,
+                depth_prior=0.25,
+                temperature=0.05,
+                top_layers=3 if a.link06 == "ucka" else 1,
             )
         (a.out / "args.json").write_text(json.dumps(meta, indent=2))
         if not (a.smoke or a.no_wandb):
@@ -616,13 +651,18 @@ def main():
         len(train), generator=torch.Generator().manual_seed(a.seed)
     )
     if a.link45:
-        offsets = link45.training_ids(
-            offsets, reserved, max(a.sequences, a.calibration)
+        count = max(a.sequences, a.calibration)
+        offsets = (
+            link06.prompts(offsets, reserved, count, a.seed)
+            if a.link06
+            else link45.training_ids(offsets, reserved, count)
         )
         if rank == 0:
             (a.out / "prompt_ids.json").write_text(json.dumps(offsets.tolist()))
         if source_run:
             prior = json.loads((previous / "prompt_ids.json").read_text())
+            if a.link06:
+                prior = prior[: min(len(offsets), len(prior))]
             if a.channel_ablation:
                 if len(prior) < a.sequences:
                     raise ValueError("Incomplete D49 prompt list")
@@ -653,6 +693,8 @@ def main():
                 side["digest"] != expected for side in (adapter.left, adapter.right)
             ):
                 raise ValueError("Adapter changed after audit")
+            if a.link06:
+                link06.prepare(adapter, teacher, train[offsets[:192]], a, rank)
             if a.channel_ablation in d48.PCA_ABLATIONS:
                 import pca53
 
@@ -726,6 +768,11 @@ def main():
     start = time.monotonic()
     seen = 0
     response_total = 0
+    best_step, best_nll, first_hit = 0, float("inf"), None
+    if a.link06:
+        goal = teacher_dolma + 0.2 * (reference.mean().item() - teacher_dolma)
+        if rank == 0:
+            print("Target Dolma NLL", goal, flush=True)
     for step, group in enumerate(offsets.split(a.batch), 1):
         if a.bench_steps and step == 3:
             torch.cuda.synchronize()
@@ -856,9 +903,37 @@ def main():
                 bench_outer_seconds=bench_sync,
                 bench_tokens_per_second=a.bench_steps * a.batch * a.length / duration,
             )
+        if a.budget_seconds:
+            elapsed = time.monotonic() - start
+            stop = torch.tensor(
+                int(rank == 0 and link06.timed_stop(elapsed, a.budget_seconds)),
+                device="cuda",
+            )
+            dist.broadcast(stop, src=0)
+            row["budget_seconds_left"] = max(0, a.budget_seconds - elapsed)
+            row["eta_hours"] = min(row["eta_hours"], row["budget_seconds_left"] / 3600)
+            if stop.item():
+                a.steps = step
+                row.update(time_limit_reached=True, eta_hours=0.0)
         early = step == a.local_steps if outer else step in (1, 5)
         if not a.bench_steps and (early or step == a.steps or step % a.eval_every == 0):
             row.update(validate())
+            if a.link06:
+                nll = row["dolma_nll"]
+                if nll <= goal and first_hit is None:
+                    first_hit = step
+                if nll < best_nll:
+                    if a.budget_seconds:
+                        if rank == 0:
+                            link06.save_best(student, a, step, best_step)
+                        dist.barrier()
+                    best_step, best_nll = step, nll
+                row.update(
+                    target_nll=goal,
+                    best_step=best_step,
+                    best_dolma_nll=best_nll,
+                    target_ever_reached=first_hit is not None,
+                )
         row.update(
             elapsed_seconds=time.monotonic() - start,
             peak_gib=torch.cuda.max_memory_allocated() / 2**30,
@@ -868,6 +943,23 @@ def main():
             if rank == 0:
                 save_step(student, a, step)
             dist.barrier()
+        if step == a.steps:
+            break
+    if a.link06 and rank == 0:
+        report = dict(
+            step=step,
+            target_nll=goal,
+            first_hit=first_hit,
+            best_step=best_step,
+            best_nll=best_nll,
+            best_gap=gap_closed(reference.mean().item(), teacher_dolma, best_nll),
+            final_nll=row["dolma_nll"],
+            final_gap=row["dolma_gap_closed_pct"],
+        )
+        (a.out / "summary.json").write_text(
+            json.dumps(report, indent=2, allow_nan=False)
+        )
+        print("Link v0.6", report, flush=True)
     if a.white_geometry and rank == 0:
         if a.white_geometry in ("v05", "v05-balanced"):
             report = dict(
