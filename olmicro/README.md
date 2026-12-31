@@ -692,3 +692,22 @@ verify the two final banks before saving contexts.pt. After updates 50,
 on these fixed positions and broadcast from rank zero. Compare
 final_norm_distance with original_final_distance on the same tokens.
 The teacher and PCA stay fixed. A replay mismatch stops C before training.
+
+### D57 — sampled logit control and hidden Channels
+
+Run `bash olmicro/run.sh d57-b` for the cross-only control. Then run
+`bash olmicro/run.sh d57-channels` for the D52-D hidden addition.
+Alternatively `bash olmicro/run.sh d57` launches both in order.
+Allow 2 GiB free per run or 4 GiB for the pair. Both start from the
+original DataDecide 300M student with batch 64, LR 2e-5, seed 221,
+rolling export at 100 and final at 200. Keep D49 calibration and
+D56-B (170128) metadata and window logs.
+
+Both use 0.1 times D56-B cross_relative_mse with no separate final
+norm or head loss. The second adds unit-weight D52-D hidden geometry
+on all blocks with 256 leading teacher PCA axes, global cosine, four
+random partitions into groups of eight and the relative norm term.
+Shared PCA requires equal widths. Prompt IDs match across runs while
+student continuations can diverge. comparison.json reports signed NLL
+differences versus D56-B and, for Channels, versus the cross-only run.
+Paired SE measures variation over evaluation windows within these runs.

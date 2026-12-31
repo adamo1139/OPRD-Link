@@ -196,7 +196,18 @@ def main():
     )
     p.add_argument(
         "--link06",
-        choices=["diagonal", "ucka", "b", "c", "d55-c", "d56-a", "d56-b", "d56-c"],
+        choices=[
+            "diagonal",
+            "ucka",
+            "b",
+            "c",
+            "d55-c",
+            "d56-a",
+            "d56-b",
+            "d56-c",
+            "d57-b",
+            "d57-channels",
+        ],
     )
     p.add_argument("--budget-seconds", type=int, default=0)
     p.add_argument("--anchor-source", type=Path)
@@ -246,6 +257,10 @@ def main():
             not a.anchor_source or a.sequences != 12800 or a.budget_seconds
         ):
             p.error("D56 requires D55-C anchors and 200 steps")
+        if a.link06.startswith("d57-") and (
+            a.sequences != 12800 or a.anchor_source or a.budget_seconds or a.lr != 2e-5
+        ):
+            p.error("D57 requires 200 steps at 2e-5 without anchor calibration")
         if a.anchor_source:
             a.anchor_source = str(a.anchor_source.resolve(strict=True))
     elif a.anchor_source or a.budget_seconds:
@@ -570,6 +585,21 @@ def main():
                 cross_weight=d56.CROSS_WEIGHT if a.link06 == "d56-b" else 0,
                 refresh_every=d56.REFRESH if a.link06 == "d56-c" else 0,
             )
+        if a.link06 in ("d57-b", "d57-channels"):
+            import d56
+
+            meta["link_options"] = dict(
+                cross_weight=d56.CROSS_WEIGHT,
+                relation_anchors=link45.OPTIONS["relation_anchors"],
+                relation_active=link45.OPTIONS["relation_active"],
+                head_weight=0,
+                final_norm_weight=0,
+                hidden_loss=None,
+            )
+            if a.link06 == "d57-channels":
+                meta["link_options"].update(
+                    hidden_loss="pca-random", dim=256, groups=4, channel=8
+                )
         (a.out / "args.json").write_text(json.dumps(meta, indent=2))
         if not (a.smoke or a.no_wandb):
             import wandb
@@ -736,7 +766,11 @@ def main():
                 side["digest"] != expected for side in (adapter.left, adapter.right)
             ):
                 raise ValueError("Adapter changed after audit")
-            if a.link06:
+            if a.link06 in ("d57-b", "d57-channels"):
+                adapter.left["link06_mode"] = a.link06
+                if a.link06 == "d57-channels":
+                    d48.random_groups(adapter.left, a.seed, ("hidden",))
+            elif a.link06:
                 link06.prepare(adapter, teacher, train[offsets[:192]], a, rank)
                 if a.link06 == "d56-a":
                     import pca53

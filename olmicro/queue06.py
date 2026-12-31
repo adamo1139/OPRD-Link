@@ -55,6 +55,9 @@ def main():
             "d56-b",
             "d56-c",
             "d56-bc",
+            "d57",
+            "d57-b",
+            "d57-channels",
         ],
     )
     parser.add_argument("--anchor-source", type=Path)
@@ -62,17 +65,67 @@ def main():
     runs = Path(os.environ["OL_ROOT"]) / "datadecide-300m/runs"
     free = shutil.disk_usage(runs).free / 2**30
     print("Available GiB", free, flush=True)
-    if free < (2 if args.mode == "d55-c" else 4):
+    if free < (2 if args.mode in ("d55-c", "d57-b", "d57-channels") else 4):
         raise RuntimeError("Insufficient disk space for exports and logs")
 
     def run(mode, *args):
-        name = mode if mode.startswith(("d55-", "d56-")) else "d54-" + mode
+        name = mode if mode.startswith(("d55-", "d56-", "d57-")) else "d54-" + mode
         pattern = f"link06-{name}-*/summary.json"
         old = set(runs.glob(pattern))
         subprocess.run(["bash", "run.sh", "_" + name, *args], check=True)
         (path,) = set(runs.glob(pattern)) - old
         return path.parent
 
+    if args.mode.startswith("d57"):
+        refs = {"d56_b": runs / "link06-d56-b-20261231-170128"}
+        if args.mode == "d57-channels":
+            prior = sorted(runs.glob("link06-d57-b-*/summary.json"))
+            if not prior:
+                parser.error("Run d57-b first")
+            refs["cross"] = prior[-1].parent
+        for mode in ("d57-b", "d57-channels") if args.mode == "d57" else (args.mode,):
+            baselines = {name: results(path) for name, path in refs.items()}
+            out = run(mode)
+            cfg = read(out / "args.json")
+            for path in refs.values():
+                other = read(path / "args.json")
+                if any(
+                    cfg[k] != other[k]
+                    for k in (
+                        "pair",
+                        "train_sha256",
+                        "dolma_eval_ids",
+                        "seed",
+                        "batch",
+                        "prefix",
+                        "response",
+                        "lr",
+                    )
+                ) or read(path / "prompt_ids.json") != read(out / "prompt_ids.json"):
+                    raise ValueError(f"Incompatible reference {path}")
+            report = {}
+            for step, (row, windows) in results(out).items():
+                item = dict(
+                    dolma=row["dolma_nll"],
+                    gap=row["dolma_gap_closed_pct"],
+                    wiki=row["eval_nll"],
+                )
+                for name, baseline in baselines.items():
+                    prev, ref = baseline[step]
+                    item["dolma_minus_" + name] = paired(windows, ref)
+                    item["wiki_minus_" + name] = row["eval_nll"] - prev["eval_nll"]
+                report[step] = item
+            dest = out / "comparison.json"
+            dest.write_text(
+                json.dumps(
+                    dict(references={k: str(v) for k, v in refs.items()}, steps=report),
+                    indent=2,
+                    allow_nan=False,
+                )
+            )
+            print(json.dumps(report, indent=2), dest, flush=True)
+            refs["cross"] = out
+        return
     if args.mode == "diagonal":
         if args.anchor_source:
             parser.error("--anchor-source requires d54-b, d54-c, d54-bc or d54-long")

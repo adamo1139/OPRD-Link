@@ -158,6 +158,43 @@ class Link(torch.nn.Module):
         pos = j + rows[0]["start"] - 1
         support = candidates[b, j]
         samples = endpoint_ids(rows, support, self.vocab, self.opts, seed)
+        if self.d50_a and self.left.get("link06_mode") in ("d57-b", "d57-channels"):
+            import d56
+            import d48
+
+            channels = self.left["link06_mode"] == "d57-channels"
+            with torch.no_grad():
+                ts, ta, last, _ = capture(teacher, rows, device, retain_states=channels)
+            states, aux, h, _ = capture(
+                self.student, rows, device, retain_states=channels
+            )
+            cross = d56.cross_loss(
+                h[b, pos],
+                last[b, pos],
+                table(self.student, "head"),
+                table(teacher, "head"),
+                samples["head"],
+            )
+            geom = cross.new_zeros(())
+            if channels:
+                geom, _ = d48.geometry(
+                    "channels",
+                    states,
+                    aux,
+                    ts,
+                    ta,
+                    self.left,
+                    self.right,
+                    ablation="pca-random",
+                )
+            return self.finish(
+                teacher,
+                mask,
+                geom,
+                d56.CROSS_WEIGHT * cross,
+                {"cross_relative_mse": cross.detach()},
+                {},
+            )
         if self.d50_a and "bank" in self.left:
             import link06
 

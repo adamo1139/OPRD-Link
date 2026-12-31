@@ -297,6 +297,8 @@ class TestDataDecide(unittest.TestCase):
                 "c",
                 "d55-c",
                 "d56-b",
+                "d57-b",
+                "d57-channels",
                 "d56-c",
                 "ucka",
                 "d56-a",
@@ -304,6 +306,12 @@ class TestDataDecide(unittest.TestCase):
                 if mode == "d56-a":
                     net.right["hidden"] = dict(right["hidden"], basis=full)
                     net.left["pca_groups"] = d48.native_groups(32, 2, 221, "cpu")
+                if mode in ("d57-channels", "d56-c"):
+                    net.right["hidden"] = (
+                        right["hidden"]
+                        if mode == "d57-channels"
+                        else dict(right["hidden"], basis=selected)
+                    )
                 if mode == "d55-c":
                     net.right["hidden"] = dict(right["hidden"], basis=selected)
                 net.left["link06_mode"] = mode
@@ -320,10 +328,19 @@ class TestDataDecide(unittest.TestCase):
                 elif mode == "d55-c":
                     baseline = loss.detach()
                 elif mode == "d56-b":
+                    cross_ref = stats["cross_relative_mse"]
                     self.assertGreater(stats["cross_relative_mse"], 0)
                     torch.testing.assert_close(
                         loss, baseline + d56.CROSS_WEIGHT * stats["cross_relative_mse"]
                     )
+                elif mode in ("d57-b", "d57-channels"):
+                    torch.testing.assert_close(stats["cross_relative_mse"], cross_ref)
+                    self.assertNotIn("head_mse", stats)
+                    self.assertNotIn("final_norm_distance", stats)
+                    expected = cross_ref * d56.CROSS_WEIGHT
+                    if mode == "d57-channels":
+                        expected = expected + distances["pca-random"]
+                    torch.testing.assert_close(loss, expected)
                 elif mode == "d56-c":
                     torch.testing.assert_close(
                         stats["original_final_distance"], stats["final_norm_distance"]
