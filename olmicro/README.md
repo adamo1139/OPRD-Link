@@ -582,7 +582,7 @@ final exports go to public HF repositories. After verification the script
 removes their local weights and associated rolling exports. Keep calibration,
 metrics and window logs for the D53 comparisons.
 
-Run `bash olmicro/run.sh d53` for five independent 50-step runs. All use
+Run `bash olmicro/run.sh d53` for four independent 50-step runs (A/B/C/E). All use
 the D52-D hidden global, local and norm terms plus final norm and head.
 The queue reports paired Dolma differences against D52-D at step 50.
 
@@ -591,7 +591,7 @@ The queue reports paired Dolma differences against D52-D at step 50.
 | A | yes | Original 1024 |
 | B | no | Original teacher PCA 256 |
 | C | yes | Seeded random orthonormal columns 256 |
-| D | yes | Extended teacher PCA 512 |
+| D (optional, via `d53-d`) | yes | Extended teacher PCA 512 |
 | E | yes | Extended teacher PCA 1024 |
 
 The first wide job regenerates calibration continuations using the D49

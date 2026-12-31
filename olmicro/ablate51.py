@@ -1,4 +1,4 @@
-"""Run D51 A-H or D52/D53 A-E independently, reporting paired Dolma differences."""
+"""Run D51 A-H or D52 A-E or D53 A/B/C/E independently, reporting paired Dolma differences."""
 
 import argparse
 import json
@@ -58,6 +58,8 @@ def main():
     summary = {}
     finals = {}
     for letter, mode in zip("abcdefgh"[: len(modes)], modes, strict=True):
+        if flags.d53 and mode == "wide512":
+            continue
         free = shutil.disk_usage(runs).free / 2**30
         print(letter, mode, "free GiB", round(free, 2), flush=True)
         if free < 1.2:
@@ -87,12 +89,6 @@ def main():
             or not (run / "step_00050/checkpoint_complete").is_file()
         ):
             raise ValueError(f"Incompatible run {run}")
-        if (
-            mode == "wide1024"
-            and (run / "pca.sha256").read_text()
-            != (Path(summary["wide512"]["run"]) / "pca.sha256").read_text()
-        ):
-            raise ValueError("D53 basis changed")
         ev = results(run)
         row, end = ev[50]
         item = dict(
