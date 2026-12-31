@@ -81,3 +81,32 @@ class ArchiveTest(unittest.TestCase):
             (root / "rolling").symlink_to(root)
             with self.assertRaises(ValueError):
                 a.discard_rolling(root / "step_00200")
+
+    def test_d52_selection(self):
+        import archive_d52 as d
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runs = root / "runs"
+            for mode in ("output", "v05", "v05-balanced"):
+                p = runs / f"white-d50-{mode}-20261230-214422"
+                (p / "step_00200").mkdir(parents=True)
+                p.with_suffix(".log").touch()
+            for series, stamp, modes in (
+                ("d51", "20261230-223523", d.ABLATIONS),
+                ("d52", "20261231-000320", d.HIDDEN_ABLATIONS),
+            ):
+                folder = runs / f"ablation-{series}-{stamp}"
+                folder.mkdir()
+                summary = {
+                    mode: dict(
+                        run=str(runs / f"channels-{mode}-{series}-{letter}-{stamp}")
+                    )
+                    for letter, mode in zip("abcdefgh", modes)
+                }
+                (folder / "summary.json").write_text(json.dumps(summary))
+            self.assertEqual(len(set(d.jobs(root))), 16)
+            summary["pca-local"]["run"] = str(root / "outside")
+            (folder / "summary.json").write_text(json.dumps(summary))
+            with self.assertRaises(ValueError):
+                list(d.jobs(root))

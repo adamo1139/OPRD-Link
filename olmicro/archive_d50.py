@@ -74,7 +74,7 @@ def discard_rolling(final):
         rolling.rmdir()
 
 
-def archive(api, root):
+def archive(api, root, *, select=jobs, revision="5ed524e"):
     if dd.SIZE != "300m" or root.name != "datadecide-300m":
         raise ValueError("Expected DataDecide 300M")
     hashes = dd.verified(root)
@@ -83,7 +83,7 @@ def archive(api, root):
         for name in ("config.json", "tokenizer.json")
     }
     exports = []
-    for run, label, steps, objective in jobs(root):
+    for run, label, steps, objective in select(root):
         folder = run / f"step_{steps:05d}"
         if (
             folder.is_symlink()
@@ -123,7 +123,7 @@ step45787-seed-default. Weights converted to the Llama architecture.
 Batch {cfg["batch"]}, peak LR {cfg["lr"]:g}. Final held-out Dolma NLL
 {row["dolma_nll"]:.7f} versus 2.3606719 for the starting model.
 
-[Training code](https://github.com/adamo1139/OPRD-Link/tree/5ed524e/olmicro)
+[Training code](https://github.com/adamo1139/OPRD-Link/tree/{revision}/olmicro)
 """
         exports.append(
             (

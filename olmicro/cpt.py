@@ -205,7 +205,8 @@ def main():
         import d48
 
         if not (
-            a.channel_ablation in d48.ABLATIONS + d48.HIDDEN_ABLATIONS
+            a.channel_ablation
+            in d48.ABLATIONS + d48.HIDDEN_ABLATIONS + d48.PCA_ABLATIONS
             and a.d50_a
             and a.sequences == 3200
             and a.calibration == 4096
@@ -213,7 +214,7 @@ def main():
             and not a.smoke
         ):
             p.error(
-                "Expected D51/D52 ablation with D50-A calibration, 3200 sequences and the original pair"
+                "Expected D51/D52/D53 ablation with D50-A calibration, 3200 sequences and the original pair"
             )
     if a.white_geometry:
         if not (
@@ -451,6 +452,8 @@ def main():
             if a.full_link_source
             else "d51_channels_head_norm"
             if a.d51
+            else "d53_ablation_" + a.channel_ablation
+            if a.channel_ablation and a.channel_ablation in d48.PCA_ABLATIONS
             else "d52_ablation_" + a.channel_ablation
             if a.channel_ablation and a.channel_ablation in d48.HIDDEN_ABLATIONS
             else "d51_ablation_" + a.channel_ablation
@@ -650,6 +653,21 @@ def main():
                 side["digest"] != expected for side in (adapter.left, adapter.right)
             ):
                 raise ValueError("Adapter changed after audit")
+            if a.channel_ablation in d48.PCA_ABLATIONS:
+                import pca53
+
+                full = None
+                if a.channel_ablation.startswith("wide"):
+                    full = pca53.wide(
+                        adapter,
+                        teacher,
+                        train[offsets[: a.calibration]],
+                        a,
+                        rank,
+                        world,
+                    )
+                pca53.configure(adapter, a.channel_ablation, a.seed, full)
+                del full
         else:
             adapter = link45.prepare(
                 student, teacher, train[offsets[: a.calibration]], a, rank, world

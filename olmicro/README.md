@@ -572,3 +572,31 @@ alignment experiment using common text boundaries and shared string targets.
 Gate on paired NLL versus output-only and D51-A, anchor rank, per-layer
 gradients, throughput and peak memory. Then test different widths, depths,
 seeds and dense/MoE pairs separately. No cross-model result is implied by D52.
+
+### D53 teacher centering and projection width
+
+Before training, use the Olmicro environment to run
+`python olmicro/archive_d52.py --publish-and-clean`. It selects the D50
+output and adaptive runs plus the D51 and D52 ablation summaries. Only
+final exports go to public HF repositories. After verification the script
+removes their local weights and associated rolling exports. Keep calibration,
+metrics and window logs for the D53 comparisons.
+
+Run `bash olmicro/run.sh d53` for five independent 50-step runs. All use
+the D52-D hidden global, local and norm terms plus final norm and head.
+The queue reports paired Dolma differences against D52-D at step 50.
+
+| Run | Center on teacher | Coordinates |
+|---|---|---|
+| A | yes | Original 1024 |
+| B | no | Original teacher PCA 256 |
+| C | yes | Seeded random orthonormal columns 256 |
+| D | yes | Extended teacher PCA 512 |
+| E | yes | Extended teacher PCA 1024 |
+
+The first wide job regenerates calibration continuations using the D49
+prompts with isolated RNG. It estimates teacher covariance on the fit split,
+keeps the original 256 columns and diagonalizes covariance in the remaining
+orthogonal subspace. This is a nested extension using fresh samples.
+Both wide runs share one cached basis and log its digest. Four random
+groupings per block use the D52 seed. Group indices match at equal width.

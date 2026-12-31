@@ -23,6 +23,8 @@ ABLATIONS = (
 )
 
 
+PCA_ABLATIONS = ("center", "uncentered", "orthogonal", "wide512", "wide1024")
+
 HIDDEN_ABLATIONS = (
     "native-contiguous",
     "native-random-local",
@@ -83,7 +85,8 @@ def geometry(mode, states, aux, ts, ta, left, right, *, audit=False, ablation=No
     if mode not in MODES:
         raise ValueError(mode)
     if ablation and (
-        mode != "channels" or ablation not in ABLATIONS + HIDDEN_ABLATIONS
+        mode != "channels"
+        or ablation not in ABLATIONS + HIDDEN_ABLATIONS + PCA_ABLATIONS
     ):
         raise ValueError(ablation)
     keys = (
@@ -91,7 +94,7 @@ def geometry(mode, states, aux, ts, ta, left, right, *, audit=False, ablation=No
         if mode == "delta"
         else ((ablation,) if ablation in (*SIGNALS, "delta") else SIGNALS)
     )
-    if ablation in HIDDEN_ABLATIONS:
+    if ablation in HIDDEN_ABLATIONS + PCA_ABLATIONS:
         keys = ("hidden",)
     local_only = ablation in (
         "local",
@@ -104,7 +107,13 @@ def geometry(mode, states, aux, ts, ta, left, right, *, audit=False, ablation=No
         for i in range(depth):
             x, y = feature(states, i, key, aux), feature(ts, i, key, ta)
             perms = ()
-            if ablation and ablation.startswith("native-"):
+            if ablation in PCA_ABLATIONS:
+                if ablation == "center":
+                    x, y = [v - right[key]["mean"][i] for v in (x, y)]
+                else:
+                    x, y = [project(v, right[key], i) for v in (x, y)]
+                perms = left["pca_groups"][i]
+            elif ablation and ablation.startswith("native-"):
                 if x.shape != y.shape or x.size(-1) % left["channel"]:
                     raise ValueError(
                         "Native controls require equal, group-divisible widths"

@@ -1,4 +1,4 @@
-"""Run D51 A-H or D52 A-E independently, reporting paired Dolma differences."""
+"""Run D51 A-H or D52/D53 A-E independently, reporting paired Dolma differences."""
 
 import argparse
 import json
@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import time
 
-from d48 import ABLATIONS, HIDDEN_ABLATIONS
+from d48 import ABLATIONS, HIDDEN_ABLATIONS, PCA_ABLATIONS
 from night48 import paired, read
 
 
@@ -24,13 +24,22 @@ def results(run):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--d52", action="store_true")
-    hidden = parser.parse_args().d52
+    parser.add_argument("--d53", action="store_true")
+    flags = parser.parse_args()
+    hidden = flags.d52
     series, modes, step = (
         ("d52", HIDDEN_ABLATIONS, 50) if hidden else ("d51", ABLATIONS, 40)
     )
     runs = Path(os.environ["OL_ROOT"]) / "datadecide-300m/runs"
     ref = runs / "channels-d50-a-20261230-162031"
-    if hidden:
+    if flags.d53:
+        series, modes, step = "d53", PCA_ABLATIONS, 50
+        ref = Path(
+            read(runs / "ablation-d52-20261231-000320/summary.json")["pca-random"][
+                "run"
+            ]
+        )
+    elif hidden:
         ref = Path(
             read(runs / "ablation-d51-20261230-223523/summary.json")["hidden"]["run"]
         )
@@ -38,6 +47,10 @@ def main():
     if hidden and cfg["channel_ablation"] != "hidden":
         raise ValueError("Expected D51-A")
     comparison = "vs_hidden_50" if hidden else "vs_channels_40"
+    if flags.d53:
+        if cfg["channel_ablation"] != "pca-random":
+            raise ValueError("Expected D52-D")
+        comparison = "vs_d52_d_50"
     reference = results(ref)[step][1]
     out = runs / time.strftime(f"ablation-{series}-%Y%m%d-%H%M%S")
     out.mkdir()
@@ -74,6 +87,12 @@ def main():
             or not (run / "step_00050/checkpoint_complete").is_file()
         ):
             raise ValueError(f"Incompatible run {run}")
+        if (
+            mode == "wide1024"
+            and (run / "pca.sha256").read_text()
+            != (Path(summary["wide512"]["run"]) / "pca.sha256").read_text()
+        ):
+            raise ValueError("D53 basis changed")
         ev = results(run)
         row, end = ev[50]
         item = dict(
