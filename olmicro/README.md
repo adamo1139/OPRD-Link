@@ -577,11 +577,13 @@ groupings per block use the D52 seed. Group indices match at equal width.
 
 ### D54 — OPRD-Link v0.6 on DataDecide 300M
 
-Run `bash olmicro/run.sh d54` from the repository root on rigga with the
+Run `bash olmicro/run.sh d54-diagonal` from the repository root on rigga with the
 original D49 audit, PCA calibration, prompt list and data. Allow at least
 4 GiB free. The first run tests diagonal layer pairing for 50 updates.
-The second starts from the same original student and reuses the saved
-anchors. Its only objective change is the layer map. Each student block
+It exits after the pilot. The aliases `d54` and `v06` also run only the pilot.
+Launch `bash olmicro/run.sh d54-long` separately. It starts from the original
+student and reuses anchors from the latest completed pilot. Pass
+`--anchor-source /path/to/pilot` to select a specific run. Its only objective change is the layer map. Each student block
 matches up to three teacher blocks by U-CKA with a relative depth penalty
 of 0.25 and softmax temperature 0.05. See `mapping.json` for weights,
 teacher coverage and anchor participation ratios.

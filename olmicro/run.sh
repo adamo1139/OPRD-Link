@@ -30,10 +30,12 @@ case "$mode" in
  d43-audit|d44-audit) set -- --experiment "${mode%-audit}" "$@"; entry=audit_grad.py; variant=grad;;
  d49-prepare)
     exec "$PY" -u datadecide.py "$ROOT/datadecide-${DD_SIZE}";;
- d54|v06)
+ d54|v06|d54-diagonal|d54-long)
     export OL_ROOT="$ROOT" HF_HUB_OFFLINE=1
-    exec flock -n "$ROOT/.link06.lock" "$PY" -u queue06.py;;
- d54-diagonal|d54-long)
+    if [[ "$mode" != d54-long ]]; then mode=d54-diagonal; fi
+    exec flock -n "$ROOT/.link06.lock" "$PY" -u queue06.py "${mode#d54-}" "$@";;
+ _d54-diagonal|_d54-long)
+    mode="${mode#_}"
     ROOT="$ROOT/datadecide-300m"
     entry=cpt.py
     variant=link06
