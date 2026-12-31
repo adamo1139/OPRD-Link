@@ -197,6 +197,7 @@ def main():
     p.add_argument("--link06", choices=["diagonal", "ucka", "b", "c", "d55-c"])
     p.add_argument("--budget-seconds", type=int, default=0)
     p.add_argument("--anchor-source", type=Path)
+    p.add_argument("--ranking-source")
     p.add_argument("--channel-ablation")
     p.add_argument("--d51", action="store_true")
     p.add_argument("--adapter")
@@ -204,6 +205,13 @@ def main():
     p.add_argument("--datadecide", action="store_true")
     p.add_argument("--calibrate-only", action="store_true")
     a = p.parse_args()
+    if a.ranking_source and not (
+        a.link06 == "d55-c"
+        and str(a.anchor_source) == a.ranking_source
+        and a.budget_seconds == 28800
+        and a.sequences == 640000
+    ):
+        p.error("Expected D55-C long run with matching pilot calibration")
     if a.link06:
         import link06
 
@@ -218,8 +226,10 @@ def main():
             and not a.smoke
         ):
             p.error("Link v0.6 requires the original DataDecide 300M experiment")
-        if a.link06 in ("b", "c", "d55-c") and (
-            not a.anchor_source or a.sequences != 3200 or a.budget_seconds
+        if (
+            not a.ranking_source
+            and a.link06 in ("b", "c", "d55-c")
+            and (not a.anchor_source or a.sequences != 3200 or a.budget_seconds)
         ):
             p.error("D54 B/C and D55-C require pilot anchors and 50 steps")
         if a.anchor_source:

@@ -1,6 +1,7 @@
 """D55-C. Rank teacher PCA directions by sensitivity to next-token NLL."""
 
 import json
+from pathlib import Path
 import torch
 import torch.distributed as dist
 import torch.nn.functional as F
@@ -54,6 +55,23 @@ def select(full, importance, dim):
 
 def configure(adapter, teacher, windows, a, rank, world):
     full = pca53.wide(adapter, teacher, windows, a, rank, world)
+    if a.ranking_source:
+        src = Path(a.ranking_source)
+        cache = a.root / f"d53-hidden-{a.adapter_sha256}-{a.seed}-{a.calibration}.pt"
+        if pca53.digest(cache) != (src / "pca.sha256").read_text().strip():
+            raise ValueError("D55-C PCA cache changed")
+        report = json.loads((src / "ranking.json").read_text())
+        importance = torch.tensor(
+            report["mean_abs_gradient"], device=full.device, dtype=full.dtype
+        )
+        basis, idx = select(full, importance, 256)
+        if idx.tolist() != report["selected"]:
+            raise ValueError("D55-C ranking mismatch")
+        adapter.right["hidden"]["basis"] = basis
+        if rank == 0:
+            (a.out / "ranking.json").write_text(json.dumps(report, allow_nan=False))
+            print("Reused D55-C gradient ranking", src, flush=True)
+        return
     teacher.eval()
     importance = scores(teacher, windows[:128][rank::world], full, a.prefix, a.response)
     dist.all_reduce(importance)

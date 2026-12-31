@@ -40,7 +40,9 @@ def compare(paths):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["diagonal", "long", "b", "c", "bc", "d55-c"])
+    parser.add_argument(
+        "mode", choices=["diagonal", "long", "b", "c", "bc", "d55-c", "d55-long"]
+    )
     parser.add_argument("--anchor-source", type=Path)
     args = parser.parse_args()
     runs = Path(os.environ["OL_ROOT"]) / "datadecide-300m/runs"
@@ -50,7 +52,7 @@ def main():
         raise RuntimeError("Insufficient disk space for exports and logs")
 
     def run(mode, *args):
-        name = mode if mode == "d55-c" else "d54-" + mode
+        name = mode if mode.startswith("d55-") else "d54-" + mode
         pattern = f"link06-{name}-*/summary.json"
         old = set(runs.glob(pattern))
         subprocess.run(["bash", "run.sh", "_" + name, *args], check=True)
@@ -63,6 +65,19 @@ def main():
         print(run("diagonal") / "summary.json")
         return
 
+    if args.mode == "d55-long":
+        source = runs / "link06-d55-c-20261231-030710"
+        if args.anchor_source or read(source / "summary.json")["step"] != 50:
+            parser.error("D55-long uses the original D55-C pilot")
+        for file in ("ranking.json", "anchors.pt", "pca.sha256"):
+            if not (source / file).is_file():
+                parser.error(f"Missing {source / file}")
+        print("Reusing D55-C calibration", source, flush=True)
+        out = run(
+            "d55-long", "--anchor-source", str(source), "--ranking-source", str(source)
+        )
+        print(read(out / "summary.json"), out / "summary.json", flush=True)
+        return
     pilot = args.anchor_source
     if args.mode == "d55-c":
         control = runs / "link06-d54-c-20261231-025555"

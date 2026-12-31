@@ -170,7 +170,8 @@ def prepare(adapter, teacher, windows, a, rank):
                 "lr",
             )
             if (
-                cfg["link06"] != "diagonal"
+                cfg["link06"]
+                != ("d55-c" if getattr(a, "ranking_source", None) else "diagonal")
                 or a.link06 not in ("ucka", "b", "c", "d55-c")
                 or any(cfg[k] != own[k] for k in keys)
             ):

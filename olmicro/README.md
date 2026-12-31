@@ -650,3 +650,12 @@ See `ranking.json` for scores, selected axes and overlap with D54-C.
 Training uses D54-C on-policy rollouts, random groups, relational final
 norm and head loss. The gradient ranking is inspired by Flex-KD. The
 shared PCA projection still requires equal hidden widths.
+
+### D55-C long run
+
+Run `bash olmicro/run.sh d55-long` separately. It starts at the original
+student with the D55-C pilot's fixed anchors and direction ranking
+(20261231-030710). Keep the D53 PCA cache matching the pilot checksum.
+The training loop uses the D54 long budget and retention policy, with
+diagonal pairing and D55-C loss. Check the step-50 Dolma NLL against
+the pilot's 2.35487551. The 80% target is 2.35161950.
