@@ -611,3 +611,25 @@ or 50 (long) and at completion. Record the first evaluation reaching
 The long run keeps `best/latest`, `rolling/latest` every 100 updates
 and the final export. Read `summary.json` and `comparison.json` for
 best and final results and paired differences at step 50.
+
+### D54-B and D54-C — diagonal ablations
+
+Run `bash olmicro/run.sh d54-bc` to launch B then C and exit. Each uses
+50 steps from the original student and the latest completed D54-A anchor
+bank. Supply `--anchor-source /path/to/pilot` to pin a pilot. Individual
+commands `d54-b` and `d54-c` run one variant each. Long training remains
+a separate command.
+
+| Run | Block loss | Final RMSNorm loss |
+| --- | --- | --- |
+| D52-D | Teacher PCA with random groups | Direct |
+| D54-A | Anchor profiles | Anchor profiles |
+| D54-B | Anchor profiles | Direct |
+| D54-C | Teacher PCA with random groups | Anchor profiles |
+
+The combined command writes `comparison.json` in C's run directory.
+Positive paired Dolma differences indicate higher NLL. A minus B and C
+minus D52-D measure the effect of using anchor profiles at final RMSNorm.
+A minus C and B minus D52-D measure their effect in the blocks.
+The interaction is (A − B) − (C − D52-D). D52-D comparisons require
+the historical D52 summary and per-window logs.

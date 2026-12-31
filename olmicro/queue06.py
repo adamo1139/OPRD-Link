@@ -10,9 +10,37 @@ from ablate51 import results
 from night48 import paired, read
 
 
+def compare(paths):
+    rows = {}
+    values = {}
+    ids = read(paths["a"] / "args.json")["dolma_eval_ids"]
+    for key, path in paths.items():
+        if read(path / "args.json")["dolma_eval_ids"] != ids:
+            raise ValueError(f"Different Dolma holdout in {path}")
+        r, values[key] = results(path)[50]
+        rows[key] = dict(
+            run=str(path),
+            dolma=r["dolma_nll"],
+            wiki=r["eval_nll"],
+            gap=r["dolma_gap_closed_pct"],
+        )
+    diffs = {
+        f"{x}_minus_{y}": paired(values[x], values[y])
+        for x, y in (("a", "b"), ("c", "d52"), ("a", "c"), ("b", "d52"))
+        if x in values and y in values
+    }
+    if len(values) == 4:
+
+        def diff(x, y):
+            return [a - b for a, b in zip(values[x], values[y], strict=True)]
+
+        diffs["interaction"] = paired(diff("a", "b"), diff("c", "d52"))
+    return dict(step=50, metrics=rows, paired_dolma=diffs)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["diagonal", "long"])
+    parser.add_argument("mode", choices=["diagonal", "long", "b", "c", "bc"])
     parser.add_argument("--anchor-source", type=Path)
     args = parser.parse_args()
     runs = Path(os.environ["OL_ROOT"]) / "datadecide-300m/runs"
@@ -30,7 +58,7 @@ def main():
 
     if args.mode == "diagonal":
         if args.anchor_source:
-            parser.error("--anchor-source applies only to d54-long")
+            parser.error("--anchor-source requires d54-b, d54-c, d54-bc or d54-long")
         print(run("diagonal") / "summary.json")
         return
 
@@ -46,6 +74,20 @@ def main():
     ):
         parser.error(f"Incomplete diagonal run: {pilot}")
     print("Using anchors from", pilot, flush=True)
+    if args.mode in ("b", "c", "bc"):
+        paths = {"a": pilot}
+        ref = runs / "ablation-d52-20261231-000320/summary.json"
+        if ref.is_file():
+            d52 = Path(read(ref)["pca-random"]["run"])
+            if (d52 / "windows.jsonl").is_file():
+                paths["d52"] = d52
+        for mode in args.mode:
+            paths[mode] = run(mode, "--anchor-source", str(pilot))
+        report = compare(paths)
+        dest = paths[args.mode[-1]] / "comparison.json"
+        dest.write_text(json.dumps(report, indent=2, allow_nan=False))
+        print(json.dumps(report, indent=2), dest, flush=True)
+        return
     long = run("long", "--anchor-source", str(pilot))
     summary = read(long / "summary.json")
     ev = results(long)

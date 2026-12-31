@@ -270,7 +270,9 @@ class TestDataDecide(unittest.TestCase):
             )
             with patch.object(link06.dist, "barrier"):
                 link06.prepare(net, t, torch.randint(100, (192, 8)), config, 0)
-            for mode in ("diagonal", "ucka"):
+            direct_norm = stats["final_norm_distance"]
+            for mode in ("diagonal", "b", "c", "ucka"):
+                net.left["link06_mode"] = mode
                 if mode == "ucka":
                     data = torch.load(root / "anchors.pt", weights_only=True)
                     net.left["edges"] = [
@@ -279,6 +281,22 @@ class TestDataDecide(unittest.TestCase):
                     ]
                 s.zero_grad(set_to_none=True)
                 loss, stats = net(t, ids, mask, top, 221)
+                if mode == "diagonal":
+                    pilot_stats = stats
+                elif mode == "b":
+                    torch.testing.assert_close(
+                        stats["link_loss"], pilot_stats["link_loss"]
+                    )
+                    torch.testing.assert_close(
+                        stats["final_norm_distance"], direct_norm
+                    )
+                elif mode == "c":
+                    torch.testing.assert_close(
+                        stats["link_loss"], distances["pca-random"]
+                    )
+                    torch.testing.assert_close(
+                        stats["final_norm_distance"], pilot_stats["final_norm_distance"]
+                    )
                 loss.backward()
                 for name, p in s.named_parameters():
                     self.assertTrue(

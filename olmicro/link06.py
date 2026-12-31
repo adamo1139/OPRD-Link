@@ -171,18 +171,22 @@ def prepare(adapter, teacher, windows, a, rank):
             )
             if (
                 cfg["link06"] != "diagonal"
-                or a.link06 != "ucka"
+                or a.link06 not in ("ucka", "b", "c")
                 or any(cfg[k] != own[k] for k in keys)
             ):
                 raise ValueError("Incompatible Link v0.6 calibration")
             data = torch.load(src / "anchors.pt", weights_only=True, map_location="cpu")
-            data["weights"] = soft_map(data["cka"])
+            if a.link06 == "ucka":
+                data["weights"] = soft_map(data["cka"])
         else:
             data = calibrate(adapter.student, teacher, windows, a, left, right)
         torch.save(data, path)
     dist.barrier()
     data = torch.load(path, map_location=device, weights_only=True)
     left["bank"], right["bank"] = data["student"], data["teacher"]
+    left["link06_mode"] = a.link06
+    if a.link06 == "c":
+        d48.random_groups(left, a.seed, ("hidden",))
     weights = data["weights"]
     if not torch.isfinite(weights).all():
         raise ValueError("Nonfinite layer map")

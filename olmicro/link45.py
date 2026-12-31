@@ -161,14 +161,36 @@ class Link(torch.nn.Module):
         if self.d50_a and "bank" in self.left:
             import link06
 
+            import d48
+
+            mode = self.left["link06_mode"]
             with torch.no_grad():
-                ts, _, last, _ = capture(teacher, rows, device)
-                target = link06.profile(last[b, pos + 1], self.right, len(ts) - 1)
-            states, _, h, _ = capture(self.student, rows, device)
-            geom = link06.hidden_loss(states, ts, self.left, self.right)
-            norm = link06.distance(
-                link06.profile(h[b, pos + 1], self.left, len(states) - 1), target, ()
-            )
+                ts, ta, last, _ = capture(teacher, rows, device)
+                target = last[b, pos + 1].float()
+            states, aux, h, _ = capture(self.student, rows, device)
+            if mode == "c":
+                geom, _ = d48.geometry(
+                    "channels",
+                    states,
+                    aux,
+                    ts,
+                    ta,
+                    self.left,
+                    self.right,
+                    ablation="pca-random",
+                )
+            else:
+                geom = link06.hidden_loss(states, ts, self.left, self.right)
+            if mode == "b":
+                norm = d48.distance(
+                    h[b, pos + 1].float(), target, (), self.left["channel"]
+                )
+            else:
+                norm = link06.distance(
+                    link06.profile(h[b, pos + 1], self.left, len(states) - 1),
+                    link06.profile(target, self.right, len(ts) - 1),
+                    (),
+                )
             return self.finish(
                 teacher,
                 mask,
