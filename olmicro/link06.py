@@ -171,8 +171,12 @@ def prepare(adapter, teacher, windows, a, rank):
             )
             if (
                 cfg["link06"]
-                != ("d55-c" if getattr(a, "ranking_source", None) else "diagonal")
-                or a.link06 not in ("ucka", "b", "c", "d55-c")
+                != (
+                    "d55-c"
+                    if getattr(a, "ranking_source", None) or a.link06 == "d56-a"
+                    else "diagonal"
+                )
+                or a.link06 not in ("ucka", "b", "c", "d55-c", "d56-a")
                 or any(cfg[k] != own[k] for k in keys)
             ):
                 raise ValueError("Incompatible Link v0.6 calibration")

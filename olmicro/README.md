@@ -659,3 +659,14 @@ student with the D55-C pilot's fixed anchors and direction ranking
 The training loop uses the D54 long budget and retention policy, with
 diagonal pairing and D55-C loss. Check the step-50 Dolma NLL against
 the pilot's 2.35487551. The 80% target is 2.35161950.
+
+### D56-A — full PCA coverage
+
+Run `bash olmicro/run.sh d56-a` for 200 updates from the original DataDecide
+300M student. Use all 1024 centered teacher PCA directions in both models
+and four random partitions into groups of eight. Reuse D55-C's diagonal
+map, fixed final RMSNorm anchors, head loss, batch 64 and LR 2e-5.
+The full basis makes gradient selection redundant. The change in group
+membership also affects the local cosine term. Save rolling at 100 and
+final at 200. The launcher compares matching steps to the D55-C long run
+(035712) in comparison.json with paired Dolma differences and WikiText NLL.

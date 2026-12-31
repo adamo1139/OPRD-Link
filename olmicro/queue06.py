@@ -41,7 +41,8 @@ def compare(paths):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "mode", choices=["diagonal", "long", "b", "c", "bc", "d55-c", "d55-long"]
+        "mode",
+        choices=["diagonal", "long", "b", "c", "bc", "d55-c", "d55-long", "d56-a"],
     )
     parser.add_argument("--anchor-source", type=Path)
     args = parser.parse_args()
@@ -52,7 +53,7 @@ def main():
         raise RuntimeError("Insufficient disk space for exports and logs")
 
     def run(mode, *args):
-        name = mode if mode.startswith("d55-") else "d54-" + mode
+        name = mode if mode.startswith(("d55-", "d56-")) else "d54-" + mode
         pattern = f"link06-{name}-*/summary.json"
         old = set(runs.glob(pattern))
         subprocess.run(["bash", "run.sh", "_" + name, *args], check=True)
@@ -65,6 +66,33 @@ def main():
         print(run("diagonal") / "summary.json")
         return
 
+    if args.mode == "d56-a":
+        source = runs / "link06-d55-c-20261231-030710"
+        control = runs / "link06-d55-long-20261231-035712"
+        baseline = results(control)
+        out = run("d56-a", "--anchor-source", str(source))
+        if (
+            read(out / "args.json")["dolma_eval_ids"]
+            != read(control / "args.json")["dolma_eval_ids"]
+        ):
+            raise ValueError("Different Dolma holdouts")
+        report = {}
+        for step, (row, windows) in results(out).items():
+            if step not in baseline:
+                continue
+            prev, ref = baseline[step]
+            report[step] = dict(
+                dolma=row["dolma_nll"],
+                gap=row["dolma_gap_closed_pct"],
+                wiki=row["eval_nll"],
+                wiki_minus_d55=row["eval_nll"] - prev["eval_nll"],
+                dolma_minus_d55=paired(windows, ref),
+            )
+        (out / "comparison.json").write_text(
+            json.dumps(report, indent=2, allow_nan=False)
+        )
+        print(json.dumps(report, indent=2), out / "comparison.json", flush=True)
+        return
     if args.mode == "d55-long":
         source = runs / "link06-d55-c-20261231-030710"
         if args.anchor_source or read(source / "summary.json")["step"] != 50:

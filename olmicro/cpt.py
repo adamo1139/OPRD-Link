@@ -194,7 +194,7 @@ def main():
         "--white-geometry",
         choices=["v03", "v04", "v04-var", "v04-cov", "output", "v05", "v05-balanced"],
     )
-    p.add_argument("--link06", choices=["diagonal", "ucka", "b", "c", "d55-c"])
+    p.add_argument("--link06", choices=["diagonal", "ucka", "b", "c", "d55-c", "d56-a"])
     p.add_argument("--budget-seconds", type=int, default=0)
     p.add_argument("--anchor-source", type=Path)
     p.add_argument("--ranking-source")
@@ -232,6 +232,10 @@ def main():
             and (not a.anchor_source or a.sequences != 3200 or a.budget_seconds)
         ):
             p.error("D54 B/C and D55-C require pilot anchors and 50 steps")
+        if a.link06 == "d56-a" and (
+            not a.anchor_source or a.sequences != 12800 or a.budget_seconds
+        ):
+            p.error("D56-A requires D55-C anchors and 200 steps")
         if a.anchor_source:
             a.anchor_source = str(a.anchor_source.resolve(strict=True))
     elif a.anchor_source or a.budget_seconds:
@@ -531,7 +535,7 @@ def main():
             )
         if a.link06:
             meta["link_options"] = dict(
-                dim=256,
+                dim=1024 if a.link06 == "d56-a" else 256,
                 anchors=1024,
                 groups=4,
                 channel=8,
@@ -539,7 +543,9 @@ def main():
                 final_norm_weight=1,
                 depth_prior=0.25,
                 temperature=0.05,
-                hidden_loss="gradient-pca"
+                hidden_loss="full-pca"
+                if a.link06 == "d56-a"
+                else "gradient-pca"
                 if a.link06 == "d55-c"
                 else "pca-random"
                 if a.link06 == "c"
@@ -715,6 +721,24 @@ def main():
                 raise ValueError("Adapter changed after audit")
             if a.link06:
                 link06.prepare(adapter, teacher, train[offsets[:192]], a, rank)
+                if a.link06 == "d56-a":
+                    import pca53
+
+                    full = pca53.wide(
+                        adapter,
+                        teacher,
+                        train[offsets[: a.calibration]],
+                        a,
+                        rank,
+                        world,
+                    )
+                    if (
+                        rank == 0
+                        and (a.out / "pca.sha256").read_text().strip()
+                        != (Path(a.anchor_source) / "pca.sha256").read_text().strip()
+                    ):
+                        raise ValueError("D55-C PCA cache changed")
+                    pca53.configure(adapter, "wide1024", a.seed, full)
                 if a.link06 == "d55-c":
                     import flex55
 

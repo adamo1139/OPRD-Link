@@ -168,7 +168,7 @@ class Link(torch.nn.Module):
                 ts, ta, last, _ = capture(teacher, rows, device)
                 target = last[b, pos + 1].float()
             states, aux, h, _ = capture(self.student, rows, device)
-            if mode in ("c", "d55-c"):
+            if mode in ("c", "d55-c", "d56-a"):
                 geom, _ = d48.geometry(
                     "channels",
                     states,
@@ -177,7 +177,7 @@ class Link(torch.nn.Module):
                     ta,
                     self.left,
                     self.right,
-                    ablation="pca-random",
+                    ablation="wide1024" if mode == "d56-a" else "pca-random",
                 )
             else:
                 geom = link06.hidden_loss(states, ts, self.left, self.right)

@@ -279,7 +279,10 @@ class TestDataDecide(unittest.TestCase):
             self.assertTrue(all(p.grad is None for p in t.parameters()))
             selected, indices = flex55.select(full, scores, 4)
             self.assertTrue(torch.equal(indices, scores.topk(4).indices.sort(1).values))
-            for mode in ("diagonal", "b", "c", "d55-c", "ucka"):
+            for mode in ("diagonal", "b", "c", "d55-c", "ucka", "d56-a"):
+                if mode == "d56-a":
+                    net.right["hidden"] = dict(right["hidden"], basis=full)
+                    net.left["pca_groups"] = d48.native_groups(32, 2, 221, "cpu")
                 if mode == "d55-c":
                     net.right["hidden"] = dict(right["hidden"], basis=selected)
                 net.left["link06_mode"] = mode
@@ -293,6 +296,10 @@ class TestDataDecide(unittest.TestCase):
                 loss, stats = net(t, ids, mask, top, 221)
                 if mode == "diagonal":
                     pilot_stats = stats
+                elif mode == "d56-a":
+                    torch.testing.assert_close(
+                        stats["final_norm_distance"], pilot_stats["final_norm_distance"]
+                    )
                 elif mode == "b":
                     torch.testing.assert_close(
                         stats["link_loss"], pilot_stats["link_loss"]
