@@ -55,6 +55,7 @@ def main():
             "d56-b",
             "d56-c",
             "d56-bc",
+            "d58",
             "d57",
             "d57-b",
             "d57-channels",
@@ -69,13 +70,21 @@ def main():
         raise RuntimeError("Insufficient disk space for exports and logs")
 
     def run(mode, *args):
-        name = mode if mode.startswith(("d55-", "d56-", "d57-")) else "d54-" + mode
+        name = (
+            mode
+            if mode == "d58" or mode.startswith(("d55-", "d56-", "d57-"))
+            else "d54-" + mode
+        )
         pattern = f"link06-{name}-*/summary.json"
         old = set(runs.glob(pattern))
         subprocess.run(["bash", "run.sh", "_" + name, *args], check=True)
         (path,) = set(runs.glob(pattern)) - old
         return path.parent
 
+    if args.mode == "d58":
+        out = run("d58")
+        print(read(out / "summary.json"), out / "summary.json", flush=True)
+        return
     if args.mode.startswith("d57"):
         refs = {"d56_b": runs / "link06-d56-b-20261231-170128"}
         if args.mode == "d57-channels":

@@ -257,10 +257,13 @@ def main():
             not a.anchor_source or a.sequences != 12800 or a.budget_seconds
         ):
             p.error("D56 requires D55-C anchors and 200 steps")
-        if a.link06.startswith("d57-") and (
-            a.sequences != 12800 or a.anchor_source or a.budget_seconds or a.lr != 2e-5
-        ):
-            p.error("D57 requires 200 steps at 2e-5 without anchor calibration")
+        if a.link06.startswith("d57-"):
+            pilot = a.sequences == 12800 and a.lr == 2e-5
+            d58 = a.link06 == "d57-channels" and a.sequences == 320000 and a.lr == 5e-6
+            if a.anchor_source or a.budget_seconds or not (pilot or d58):
+                p.error(
+                    "Expected D57 (200 steps at 2e-5) or D58 (Channels, 5000 at 5e-6)"
+                )
         if a.anchor_source:
             a.anchor_source = str(a.anchor_source.resolve(strict=True))
     elif a.anchor_source or a.budget_seconds:

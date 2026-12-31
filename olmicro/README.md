@@ -722,3 +722,13 @@ weights and their older rolling checkpoints. Rolling files stay off HF.
 It preserves best checkpoints, calibration, logs and receipts. The timed
 D55-long run ending at step 5265 is selected explicitly. Unfinished runs
 are skipped. Run again after D57-Channels finishes if needed.
+
+### D58 — long D57-Channels run
+
+After the separate D53–D57 archive, run `bash olmicro/run.sh d58` with
+at least 4 GiB free. Start from the original DataDecide 300M student.
+Keep D57-Channels losses, seed and batch. Warm up for 20 steps to 5e-6,
+then keep LR constant through step 5000 without a time limit. The 320,000
+prompts reuse shuffled training windows after exhausting the first pass,
+always excluding the Dolma holdout. Evaluate at 0, 1, 5 and every 50 steps.
+Keep one rolling export every 100 steps and the final step_05000.
