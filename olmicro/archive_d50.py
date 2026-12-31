@@ -42,13 +42,12 @@ def jobs(root):
             yield matches[0], "D50-" + mode, 200, f"datadecide_white_{mode}_head_norm"
 
 
-def discard_rolling(final):
+def rolling_exports(final):
     rolling = final.parent / "rolling"
     if rolling.resolve() != rolling:
         raise ValueError(f"Unsafe rolling path {rolling}")
     if not rolling.is_dir():
         return
-    latest = rolling / "latest"
     for folder in rolling.iterdir():
         if not re.fullmatch(r"step_\d{5}", folder.name) or folder.name >= final.name:
             continue
@@ -64,17 +63,26 @@ def discard_rolling(final):
             for f in files
         ):
             raise ValueError(f"Unexpected rolling contents in {folder}")
+        yield folder, files
+
+
+def discard_rolling(final):
+    rolling = final.parent / "rolling"
+    latest = rolling / "latest"
+    for folder, files in rolling_exports(final):
         if latest.is_symlink() and latest.readlink() == Path(folder.name):
             latest.unlink()
         for f in files:
             f.unlink()
         folder.rmdir()
         print("Removed local rolling checkpoint", folder, flush=True)
-    if not any(rolling.iterdir()):
+    if rolling.is_dir() and not any(rolling.iterdir()):
         rolling.rmdir()
 
 
-def archive(api, root, *, select=jobs, revision="5ed524e"):
+def archive(
+    api, root, *, select=jobs, revision="5ed524e", preview=False, timed_run=None
+):
     if dd.SIZE != "300m" or root.name != "datadecide-300m":
         raise ValueError("Expected DataDecide 300M")
     hashes = dd.verified(root)
@@ -103,7 +111,15 @@ def archive(api, root, *, select=jobs, revision="5ed524e"):
         if (
             cfg["pair"] != dd.LATE_PAIR
             or cfg["objective"] != objective
-            or cfg["steps"] != steps
+            or (
+                cfg["steps"] != steps
+                and not (
+                    run.name == timed_run
+                    and cfg["steps"] == 10000
+                    and cfg["budget_seconds"] == 28800
+                    and row.get("time_limit_reached") is True
+                )
+            )
             or cfg["smoke"]
             or row["step"] != steps
             or (
@@ -134,6 +150,17 @@ Batch {cfg["batch"]}, peak LR {cfg["lr"]:g}. Final held-out Dolma NLL
             )
         )
     print("Final exports", len(exports), flush=True)
+    if preview:
+        total = 0
+        for folder, repo, *_ in exports:
+            paths = [folder / WEIGHT]
+            for _, files in rolling_exports(folder):
+                paths.extend(files)
+            size = sum(f.stat().st_size for f in paths if f.is_file())
+            print(f"{folder} -> {repo}  {size / 2**30:.2f} GiB")
+            total += size
+        print(f"Estimated reclaimable: {total / 2**30:.2f} GiB")
+        return
     verified = [publish_export(api, *entry, hashes=assets) for entry in exports]
     clean_verified(root, verified)
     for weight, _ in verified:

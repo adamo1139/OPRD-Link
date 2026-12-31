@@ -711,3 +711,14 @@ Shared PCA requires equal widths. Prompt IDs match across runs while
 student continuations can diverge. comparison.json reports signed NLL
 differences versus D56-B and, for Channels, versus the cross-only run.
 Paired SE measures variation over evaluation windows within these runs.
+
+### Archive D53–D57
+
+Run `python olmicro/archive_d57.py` to preview completed DataDecide 300M
+exports and estimated space savings. Add `--publish-and-clean` to publish
+the final exports to public RockTheBoat repositories. After verifying
+all selected revisions and weight hashes, the script removes those local
+weights and their older rolling checkpoints. Rolling files stay off HF.
+It preserves best checkpoints, calibration, logs and receipts. The timed
+D55-long run ending at step 5265 is selected explicitly. Unfinished runs
+are skipped. Run again after D57-Channels finishes if needed.
