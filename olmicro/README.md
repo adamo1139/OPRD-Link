@@ -633,3 +633,20 @@ minus D52-D measure the effect of using anchor profiles at final RMSNorm.
 A minus C and B minus D52-D measure their effect in the blocks.
 The interaction is (A − B) − (C − D52-D). D52-D comparisons require
 the historical D52 summary and per-window logs.
+
+### D55-C — gradient-ranked teacher PCA
+
+Run `bash olmicro/run.sh d55-c` for one 50-step ablation. It reads
+D54-C (20261231-025555) and its original diagonal anchor source, then
+starts from the same student. It exits after writing the paired step-50
+Dolma differences and WikiText scores to `comparison.json`.
+
+Extend the teacher PCA to 1024 directions with the D53 cache. In each
+block project gradients of summed teacher next-token NLL into this basis.
+Average absolute projected gradients across the 256 continuation targets
+in each of the first 128 training windows, using actual Dolma tokens.
+Select the top 256 directions once, preserving PCA order within the subset.
+See `ranking.json` for scores, selected axes and overlap with D54-C.
+Training uses D54-C on-policy rollouts, random groups, relational final
+norm and head loss. The gradient ranking is inspired by Flex-KD. The
+shared PCA projection still requires equal hidden widths.

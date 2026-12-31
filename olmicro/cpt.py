@@ -194,7 +194,7 @@ def main():
         "--white-geometry",
         choices=["v03", "v04", "v04-var", "v04-cov", "output", "v05", "v05-balanced"],
     )
-    p.add_argument("--link06", choices=["diagonal", "ucka", "b", "c"])
+    p.add_argument("--link06", choices=["diagonal", "ucka", "b", "c", "d55-c"])
     p.add_argument("--budget-seconds", type=int, default=0)
     p.add_argument("--anchor-source", type=Path)
     p.add_argument("--channel-ablation")
@@ -218,10 +218,10 @@ def main():
             and not a.smoke
         ):
             p.error("Link v0.6 requires the original DataDecide 300M experiment")
-        if a.link06 in ("b", "c") and (
+        if a.link06 in ("b", "c", "d55-c") and (
             not a.anchor_source or a.sequences != 3200 or a.budget_seconds
         ):
-            p.error("D54 B/C require pilot anchors and 50 steps")
+            p.error("D54 B/C and D55-C require pilot anchors and 50 steps")
         if a.anchor_source:
             a.anchor_source = str(a.anchor_source.resolve(strict=True))
     elif a.anchor_source or a.budget_seconds:
@@ -529,7 +529,11 @@ def main():
                 final_norm_weight=1,
                 depth_prior=0.25,
                 temperature=0.05,
-                hidden_loss="pca-random" if a.link06 == "c" else "anchors",
+                hidden_loss="gradient-pca"
+                if a.link06 == "d55-c"
+                else "pca-random"
+                if a.link06 == "c"
+                else "anchors",
                 final_loss="direct" if a.link06 == "b" else "anchors",
                 top_layers=3 if a.link06 == "ucka" else 1,
             )
@@ -701,6 +705,17 @@ def main():
                 raise ValueError("Adapter changed after audit")
             if a.link06:
                 link06.prepare(adapter, teacher, train[offsets[:192]], a, rank)
+                if a.link06 == "d55-c":
+                    import flex55
+
+                    flex55.configure(
+                        adapter,
+                        teacher,
+                        train[offsets[: a.calibration]],
+                        a,
+                        rank,
+                        world,
+                    )
             if a.channel_ablation in d48.PCA_ABLATIONS:
                 import pca53
 

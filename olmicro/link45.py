@@ -168,7 +168,7 @@ class Link(torch.nn.Module):
                 ts, ta, last, _ = capture(teacher, rows, device)
                 target = last[b, pos + 1].float()
             states, aux, h, _ = capture(self.student, rows, device)
-            if mode == "c":
+            if mode in ("c", "d55-c"):
                 geom, _ = d48.geometry(
                     "channels",
                     states,

@@ -26,10 +26,10 @@ def compare(paths):
         )
     diffs = {
         f"{x}_minus_{y}": paired(values[x], values[y])
-        for x, y in (("a", "b"), ("c", "d52"), ("a", "c"), ("b", "d52"))
+        for x, y in (("a", "b"), ("c", "d52"), ("a", "c"), ("b", "d52"), ("d55", "c"))
         if x in values and y in values
     }
-    if len(values) == 4:
+    if set(values) == {"a", "b", "c", "d52"}:
 
         def diff(x, y):
             return [a - b for a, b in zip(values[x], values[y], strict=True)]
@@ -40,19 +40,20 @@ def compare(paths):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["diagonal", "long", "b", "c", "bc"])
+    parser.add_argument("mode", choices=["diagonal", "long", "b", "c", "bc", "d55-c"])
     parser.add_argument("--anchor-source", type=Path)
     args = parser.parse_args()
     runs = Path(os.environ["OL_ROOT"]) / "datadecide-300m/runs"
     free = shutil.disk_usage(runs).free / 2**30
     print("Available GiB", free, flush=True)
-    if free < 4:
-        raise RuntimeError("Need 4 GiB for exports and logs")
+    if free < (2 if args.mode == "d55-c" else 4):
+        raise RuntimeError("Insufficient disk space for exports and logs")
 
     def run(mode, *args):
-        pattern = f"link06-d54-{mode}-*/summary.json"
+        name = mode if mode == "d55-c" else "d54-" + mode
+        pattern = f"link06-{name}-*/summary.json"
         old = set(runs.glob(pattern))
-        subprocess.run(["bash", "run.sh", "_d54-" + mode, *args], check=True)
+        subprocess.run(["bash", "run.sh", "_" + name, *args], check=True)
         (path,) = set(runs.glob(pattern)) - old
         return path.parent
 
@@ -63,6 +64,12 @@ def main():
         return
 
     pilot = args.anchor_source
+    if args.mode == "d55-c":
+        control = runs / "link06-d54-c-20261231-025555"
+        cfg = read(control / "args.json")
+        pilot = Path(cfg["anchor_source"])
+        if args.anchor_source or cfg["link06"] != "c" or 50 not in results(control):
+            parser.error("D55-C uses the original D54-C control and its anchor source")
     if pilot is None:
         candidates = sorted(runs.glob("link06-d54-diagonal-*/summary.json"))
         if not candidates:
@@ -74,6 +81,13 @@ def main():
     ):
         parser.error(f"Incomplete diagonal run: {pilot}")
     print("Using anchors from", pilot, flush=True)
+    if args.mode == "d55-c":
+        out = run("d55-c", "--anchor-source", str(pilot))
+        report = compare({"a": pilot, "c": control, "d55": out})
+        dest = out / "comparison.json"
+        dest.write_text(json.dumps(report, indent=2, allow_nan=False))
+        print(json.dumps(report, indent=2), dest, flush=True)
+        return
     if args.mode in ("b", "c", "bc"):
         paths = {"a": pilot}
         ref = runs / "ablation-d52-20261231-000320/summary.json"

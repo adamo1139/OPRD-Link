@@ -171,7 +171,7 @@ def prepare(adapter, teacher, windows, a, rank):
             )
             if (
                 cfg["link06"] != "diagonal"
-                or a.link06 not in ("ucka", "b", "c")
+                or a.link06 not in ("ucka", "b", "c", "d55-c")
                 or any(cfg[k] != own[k] for k in keys)
             ):
                 raise ValueError("Incompatible Link v0.6 calibration")
@@ -185,7 +185,7 @@ def prepare(adapter, teacher, windows, a, rank):
     data = torch.load(path, map_location=device, weights_only=True)
     left["bank"], right["bank"] = data["student"], data["teacher"]
     left["link06_mode"] = a.link06
-    if a.link06 == "c":
+    if a.link06 in ("c", "d55-c"):
         d48.random_groups(left, a.seed, ("hidden",))
     weights = data["weights"]
     if not torch.isfinite(weights).all():

@@ -271,7 +271,17 @@ class TestDataDecide(unittest.TestCase):
             with patch.object(link06.dist, "barrier"):
                 link06.prepare(net, t, torch.randint(100, (192, 8)), config, 0)
             direct_norm = stats["final_norm_distance"]
-            for mode in ("diagonal", "b", "c", "ucka"):
+            import flex55
+
+            full = torch.eye(32).repeat(2, 1, 1)
+            scores = flex55.scores(t, ids, full, 8, 8)
+            self.assertTrue((scores > 0).all())
+            self.assertTrue(all(p.grad is None for p in t.parameters()))
+            selected, indices = flex55.select(full, scores, 4)
+            self.assertTrue(torch.equal(indices, scores.topk(4).indices.sort(1).values))
+            for mode in ("diagonal", "b", "c", "d55-c", "ucka"):
+                if mode == "d55-c":
+                    net.right["hidden"] = dict(right["hidden"], basis=selected)
                 net.left["link06_mode"] = mode
                 if mode == "ucka":
                     data = torch.load(root / "anchors.pt", weights_only=True)
