@@ -670,3 +670,25 @@ The full basis makes gradient selection redundant. The change in group
 membership also affects the local cosine term. Save rolling at 100 and
 final at 200. The launcher compares matching steps to the D55-C long run
 (035712) in comparison.json with paired Dolma differences and WikiText NLL.
+
+### D56-B and D56-C — output coupling and anchor refresh
+
+Run `bash olmicro/run.sh d56-bc` for B followed by C, or use `d56-b`
+and `d56-c` separately. Allow 6 GiB free for the pair. Both start from
+the original student and reuse the D55-C pilot's 256 selected PCA axes,
+group seed, and diagonal pairing. Each ends at step 200 and compares
+matched Dolma windows and WikiText NLL with D55-C long in comparison.json.
+
+B adds 0.1 times cross_relative_mse. For each valid response prediction
+use the preceding final normalized state and the sampled head rows
+(1024 random vocabulary anchors plus up to 2048 active candidates).
+Center each vector of sampled logits across the sample. Divide its MSE
+against the teacher by the teacher's centered mean square, floored at
+1e-6. Backpropagate through both student states and head rows.
+
+C keeps the original loss. Replay the pilot's calibration draw once and
+verify the two final banks before saving contexts.pt. After updates 50,
+100 and 150, recompute only the student's final bank, center and scale
+on these fixed positions and broadcast from rank zero. Compare
+final_norm_distance with original_final_distance on the same tokens.
+The teacher and PCA stay fixed. A replay mismatch stops C before training.

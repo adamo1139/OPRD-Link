@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from ablate51 import results
 from night48 import paired, read
 
@@ -42,7 +43,19 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "mode",
-        choices=["diagonal", "long", "b", "c", "bc", "d55-c", "d55-long", "d56-a"],
+        choices=[
+            "diagonal",
+            "long",
+            "b",
+            "c",
+            "bc",
+            "d55-c",
+            "d55-long",
+            "d56-a",
+            "d56-b",
+            "d56-c",
+            "d56-bc",
+        ],
     )
     parser.add_argument("--anchor-source", type=Path)
     args = parser.parse_args()
@@ -66,11 +79,18 @@ def main():
         print(run("diagonal") / "summary.json")
         return
 
-    if args.mode == "d56-a":
+    if args.mode == "d56-bc":
+        for variant in ("d56-b", "d56-c"):
+            subprocess.run([sys.executable, __file__, variant], check=True)
+        return
+    if args.mode in ("d56-a", "d56-b", "d56-c"):
         source = runs / "link06-d55-c-20261231-030710"
         control = runs / "link06-d55-long-20261231-035712"
         baseline = results(control)
-        out = run("d56-a", "--anchor-source", str(source))
+        options = ["--anchor-source", str(source)]
+        if args.mode != "d56-a":
+            options.extend(["--ranking-source", str(source)])
+        out = run(args.mode, *options)
         if (
             read(out / "args.json")["dolma_eval_ids"]
             != read(control / "args.json")["dolma_eval_ids"]

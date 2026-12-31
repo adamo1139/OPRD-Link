@@ -168,7 +168,7 @@ class Link(torch.nn.Module):
                 ts, ta, last, _ = capture(teacher, rows, device)
                 target = last[b, pos + 1].float()
             states, aux, h, _ = capture(self.student, rows, device)
-            if mode in ("c", "d55-c", "d56-a"):
+            if mode in ("c", "d55-c", "d56-a", "d56-b", "d56-c"):
                 geom, _ = d48.geometry(
                     "channels",
                     states,
@@ -191,12 +191,33 @@ class Link(torch.nn.Module):
                     link06.profile(target, self.right, len(ts) - 1),
                     (),
                 )
+            stats = {"final_norm_distance": norm.detach()}
+            if mode == "d56-b":
+                import d56
+
+                cross = d56.cross_loss(
+                    h[b, pos],
+                    last[b, pos],
+                    table(self.student, "head"),
+                    table(teacher, "head"),
+                    samples["head"],
+                )
+                stats["cross_relative_mse"] = cross.detach()
+                norm = norm + d56.CROSS_WEIGHT * cross
+            elif mode == "d56-c":
+                with torch.no_grad():
+                    original = {"bank": [self.left["original_final"]]}
+                    stats["original_final_distance"] = link06.distance(
+                        link06.profile(h[b, pos + 1], original, 0),
+                        link06.profile(target, self.right, len(ts) - 1),
+                        (),
+                    )
             return self.finish(
                 teacher,
                 mask,
                 geom,
                 norm,
-                {"final_norm_distance": norm.detach()},
+                stats,
                 {"head": samples["head"]},
             )
         if self.d50_a:

@@ -194,7 +194,10 @@ def main():
         "--white-geometry",
         choices=["v03", "v04", "v04-var", "v04-cov", "output", "v05", "v05-balanced"],
     )
-    p.add_argument("--link06", choices=["diagonal", "ucka", "b", "c", "d55-c", "d56-a"])
+    p.add_argument(
+        "--link06",
+        choices=["diagonal", "ucka", "b", "c", "d55-c", "d56-a", "d56-b", "d56-c"],
+    )
     p.add_argument("--budget-seconds", type=int, default=0)
     p.add_argument("--anchor-source", type=Path)
     p.add_argument("--ranking-source")
@@ -206,10 +209,15 @@ def main():
     p.add_argument("--calibrate-only", action="store_true")
     a = p.parse_args()
     if a.ranking_source and not (
-        a.link06 == "d55-c"
-        and str(a.anchor_source) == a.ranking_source
-        and a.budget_seconds == 28800
-        and a.sequences == 640000
+        str(a.anchor_source) == a.ranking_source
+        and (
+            (
+                a.link06 == "d55-c"
+                and a.budget_seconds == 28800
+                and a.sequences == 640000
+            )
+            or a.link06 in ("d56-b", "d56-c")
+        )
     ):
         p.error("Expected D55-C long run with matching pilot calibration")
     if a.link06:
@@ -232,10 +240,12 @@ def main():
             and (not a.anchor_source or a.sequences != 3200 or a.budget_seconds)
         ):
             p.error("D54 B/C and D55-C require pilot anchors and 50 steps")
-        if a.link06 == "d56-a" and (
+        if a.link06 in ("d56-b", "d56-c") and not a.ranking_source:
+            p.error("D56 B/C require D55-C ranking")
+        if a.link06 in ("d56-a", "d56-b", "d56-c") and (
             not a.anchor_source or a.sequences != 12800 or a.budget_seconds
         ):
-            p.error("D56-A requires D55-C anchors and 200 steps")
+            p.error("D56 requires D55-C anchors and 200 steps")
         if a.anchor_source:
             a.anchor_source = str(a.anchor_source.resolve(strict=True))
     elif a.anchor_source or a.budget_seconds:
@@ -546,12 +556,19 @@ def main():
                 hidden_loss="full-pca"
                 if a.link06 == "d56-a"
                 else "gradient-pca"
-                if a.link06 == "d55-c"
+                if a.link06 in ("d55-c", "d56-b", "d56-c")
                 else "pca-random"
                 if a.link06 == "c"
                 else "anchors",
                 final_loss="direct" if a.link06 == "b" else "anchors",
                 top_layers=3 if a.link06 == "ucka" else 1,
+            )
+        if a.link06 in ("d56-b", "d56-c"):
+            import d56
+
+            meta["link_options"].update(
+                cross_weight=d56.CROSS_WEIGHT if a.link06 == "d56-b" else 0,
+                refresh_every=d56.REFRESH if a.link06 == "d56-c" else 0,
             )
         (a.out / "args.json").write_text(json.dumps(meta, indent=2))
         if not (a.smoke or a.no_wandb):
@@ -739,7 +756,7 @@ def main():
                     ):
                         raise ValueError("D55-C PCA cache changed")
                     pca53.configure(adapter, "wide1024", a.seed, full)
-                if a.link06 == "d55-c":
+                if a.link06 in ("d55-c", "d56-b", "d56-c"):
                     import flex55
 
                     flex55.configure(
@@ -750,6 +767,13 @@ def main():
                         rank,
                         world,
                     )
+                if a.link06 == "d56-c":
+                    import d56
+
+                    contexts = d56.init_refresh(
+                        adapter, teacher, train[offsets[:128]], a, rank
+                    )
+                    dist.barrier()
             if a.channel_ablation in d48.PCA_ABLATIONS:
                 import pca53
 
@@ -840,6 +864,9 @@ def main():
         extra = {}
         if a.link45:
             student.eval()
+            if a.link06 == "d56-c" and step > 1 and (step - 1) % d56.REFRESH == 0:
+                extra["anchor_cosine_vs_initial"] = d56.refresh(adapter, contexts, rank)
+                extra["anchors_from_step"] = step - 1
             tokens, valid, support = link45.rollout(
                 student, windows[:, : a.prefix].contiguous(), a.response, top16=True
             )

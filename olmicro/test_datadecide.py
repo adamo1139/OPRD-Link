@@ -268,8 +268,20 @@ class TestDataDecide(unittest.TestCase):
             net = link45.Link(
                 s, dict(left), dict(right), vocab, opts, d48_mode="channels", d50_a=True
             )
-            with patch.object(link06.dist, "barrier"):
-                link06.prepare(net, t, torch.randint(100, (192, 8)), config, 0)
+            import d56
+
+            windows = torch.randint(100, (192, 8))
+            with (
+                patch.object(link06.dist, "barrier"),
+                torch.random.fork_rng(devices=[]),
+            ):
+                torch.random.default_generator.manual_seed(config.seed + 6000)
+                link06.prepare(net, t, windows, config, 0)
+            rng = torch.random.get_rng_state()
+            ctx = d56.init_refresh(net, t, windows, config, 0)
+            torch.testing.assert_close(rng, torch.random.get_rng_state())
+            with patch.object(d56.dist, "broadcast"):
+                self.assertAlmostEqual(d56.refresh(net, ctx, 0), 1, places=5)
             direct_norm = stats["final_norm_distance"]
             import flex55
 
@@ -279,7 +291,16 @@ class TestDataDecide(unittest.TestCase):
             self.assertTrue(all(p.grad is None for p in t.parameters()))
             selected, indices = flex55.select(full, scores, 4)
             self.assertTrue(torch.equal(indices, scores.topk(4).indices.sort(1).values))
-            for mode in ("diagonal", "b", "c", "d55-c", "ucka", "d56-a"):
+            for mode in (
+                "diagonal",
+                "b",
+                "c",
+                "d55-c",
+                "d56-b",
+                "d56-c",
+                "ucka",
+                "d56-a",
+            ):
                 if mode == "d56-a":
                     net.right["hidden"] = dict(right["hidden"], basis=full)
                     net.left["pca_groups"] = d48.native_groups(32, 2, 221, "cpu")
@@ -296,6 +317,18 @@ class TestDataDecide(unittest.TestCase):
                 loss, stats = net(t, ids, mask, top, 221)
                 if mode == "diagonal":
                     pilot_stats = stats
+                elif mode == "d55-c":
+                    baseline = loss.detach()
+                elif mode == "d56-b":
+                    self.assertGreater(stats["cross_relative_mse"], 0)
+                    torch.testing.assert_close(
+                        loss, baseline + d56.CROSS_WEIGHT * stats["cross_relative_mse"]
+                    )
+                elif mode == "d56-c":
+                    torch.testing.assert_close(
+                        stats["original_final_distance"], stats["final_norm_distance"]
+                    )
+                    torch.testing.assert_close(loss, baseline)
                 elif mode == "d56-a":
                     torch.testing.assert_close(
                         stats["final_norm_distance"], pilot_stats["final_norm_distance"]
