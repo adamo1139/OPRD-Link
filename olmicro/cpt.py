@@ -1014,9 +1014,18 @@ def main():
             if a.link06 == "d56-c" and step > 1 and (step - 1) % d56.REFRESH == 0:
                 extra["anchor_cosine_vs_initial"] = d56.refresh(adapter, contexts, rank)
                 extra["anchors_from_step"] = step - 1
+            if a.large_rollout and step == 1 and rank == 0:
+                print(
+                    "D67 phase: generating 32 concurrent rollouts per GPU", flush=True
+                )
             tokens, valid, support = link45.rollout(
                 student, windows[:, : a.prefix].contiguous(), a.response, top16=True
             )
+            if a.large_rollout and step == 1 and rank == 0:
+                print(
+                    "D67 phase: training forward/backward in microbatches of 4",
+                    flush=True,
+                )
             model.train()
             model.zero_grad(set_to_none=True)
             if a.cross_share is not None:
@@ -1024,10 +1033,41 @@ def main():
 
                 # DDP's normal backward reducer would mix the terms too early.
                 with model.no_sync():
-                    terms = model(
-                        teacher, tokens, valid, support, a.seed + step, raw_terms=True
-                    )
-                    objective, info = d63.balanced(
+                    if a.large_rollout:
+                        rows = link45.records(tokens, valid)
+                        indices = support[valid]
+                        samples = link45.endpoint_ids(
+                            rows, indices, adapter.vocab, adapter.opts, a.seed + step
+                        )
+
+                        def chunks():
+                            for start in range(0, len(tokens), 4):
+                                stop = start + 4
+                                yield model(
+                                    teacher,
+                                    tokens[start:stop],
+                                    valid[start:stop],
+                                    support[start:stop],
+                                    a.seed + step,
+                                    raw_terms=True,
+                                    samples=samples,
+                                )
+
+                        terms = chunks()
+                    else:
+                        terms = iter(
+                            [
+                                model(
+                                    teacher,
+                                    tokens,
+                                    valid,
+                                    support,
+                                    a.seed + step,
+                                    raw_terms=True,
+                                )
+                            ]
+                        )
+                    objective, info = d63.balanced_chunks(
                         terms,
                         params,
                         masters,

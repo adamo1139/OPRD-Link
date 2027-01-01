@@ -161,13 +161,15 @@ class Link(torch.nn.Module):
         *,
         audit_terms=False,
         raw_terms=False,
+        samples=None,
     ):
         device = ids.device
         rows = records(ids, mask)
         b, j = mask.nonzero(as_tuple=True)
         pos = j + rows[0]["start"] - 1
         support = candidates[b, j]
-        samples = endpoint_ids(rows, support, self.vocab, self.opts, seed)
+        if samples is None:
+            samples = endpoint_ids(rows, support, self.vocab, self.opts, seed)
         if self.d50_a and self.left.get("link06_mode") in ("d57-b", "d57-channels"):
             import d56
             import d48

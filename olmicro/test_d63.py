@@ -45,3 +45,29 @@ class Balance(unittest.TestCase):
             torch.testing.assert_close(m.grad, torch.tensor(expected))
             if project:
                 self.assertEqual(stats["projection_active"].item(), float(sign < 0))
+
+    def test_microbatch_global_balance(self):
+        torch.manual_seed(7)
+        p = torch.nn.Parameter(torch.randn(4))
+        x = torch.randn(9, 4)
+        y = torch.randn(9)
+        mask = torch.tensor([1, 1, 0, 1, 1, 1, 0, 1, 1], dtype=torch.bool)
+        master_full = torch.nn.Parameter(p.detach().clone())
+        master_split = torch.nn.Parameter(p.detach().clone())
+
+        def losses(a, b):
+            v = x[a:b] @ p
+            return (v[mask[a:b]].square().sum(), ((v - y[a:b])[mask[a:b]] ** 2).sum())
+
+        obj1, stats1 = d63.balanced(losses(0, 9), [p], [master_full], mask, 0.5)
+        obj2, stats2 = d63.balanced_chunks(
+            (losses(i, min(i + 4, 9)) for i in range(0, 9, 4)),
+            [p],
+            [master_split],
+            mask,
+            0.5,
+        )
+        torch.testing.assert_close(master_full.grad, master_split.grad)
+        torch.testing.assert_close(obj1, obj2)
+        for key in stats1:
+            torch.testing.assert_close(stats1[key], stats2[key])
