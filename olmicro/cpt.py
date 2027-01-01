@@ -25,6 +25,8 @@ from prepare import PAIR, HASHES, digest
 from train import (
     states,
     vanilla,
+    Objective,
+    backward_batch,
     load_transformers,
     blocks,
     evaluate,
@@ -218,6 +220,8 @@ def main():
     p.add_argument("--project-channels", action="store_true")
     p.add_argument("--feature-match", action="store_true")
     p.add_argument("--large-rollout", action="store_true")
+    p.add_argument("--raw-oprd", action="store_true")
+    p.add_argument("--simopd", action="store_true")
     p.add_argument("--mfu-peak-tflops", type=float, default=86.0)
     p.add_argument("--d51", action="store_true")
     p.add_argument("--adapter")
@@ -225,6 +229,27 @@ def main():
     p.add_argument("--datadecide", action="store_true")
     p.add_argument("--calibrate-only", action="store_true")
     a = p.parse_args()
+    if a.raw_oprd and a.simopd:
+        p.error("Choose one distillation objective")
+    if (a.raw_oprd or a.simopd) and not (
+        a.datadecide
+        and a.late_student
+        and a.link45
+        and not any(
+            (
+                a.d48,
+                a.d51,
+                a.link06,
+                a.d62_source,
+                a.cross_share,
+                a.feature_match,
+                a.adapter,
+            )
+        )
+    ):
+        p.error(
+            "Raw OPRD requires DataDecide on-policy training without Link objectives"
+        )
     if a.cross_share is not None and (
         not a.d62_source or a.cross_share not in (0.5, 0.8, 1.0)
     ):
@@ -378,7 +403,11 @@ def main():
         a.datadecide
         and not a.full_link_source
         and not a.white_geometry
-        and not (a.late_student and a.link45 and (bool(a.d48) != a.calibrate_only))
+        and not (
+            a.late_student
+            and a.link45
+            and (a.raw_oprd or a.simopd or (bool(a.d48) != a.calibrate_only))
+        )
     ):
         p.error("DataDecide needs D49 calibration or a D48 geometry variant")
     if a.calibrate_only and not a.datadecide:
@@ -401,7 +430,11 @@ def main():
     logit_kd = a.flex_kd or bool(a.delta_map)
     a.warmup_steps = (
         20
-        if channels_head_norm or a.full_link_source or a.white_geometry
+        if channels_head_norm
+        or a.full_link_source
+        or a.white_geometry
+        or a.raw_oprd
+        or a.simopd
         else (0 if logit_kd else 5)
     )
     if a.link45 and (
@@ -569,7 +602,11 @@ def main():
             root=str(a.root),
             out=str(a.out),
             world_size=world,
-            objective=f"datadecide_white_{a.white_geometry}_head_norm"
+            objective="simopd"
+            if a.simopd
+            else "oprd_vanilla_raw"
+            if a.raw_oprd
+            else f"datadecide_white_{a.white_geometry}_head_norm"
             if a.white_geometry
             else "datadecide_full_link_v02_top16"
             if a.full_link_source
@@ -774,7 +811,13 @@ def main():
         if logit_kd or a.link45:
             current = reference if initial_step else dolma_values(student)
             result.update(eval_dolma.dolma_metrics(current, reference, teacher_dolma))
-            if (a.d48 or a.full_link_source or a.white_geometry) and rank == 0:
+            if (
+                a.raw_oprd
+                or a.simopd
+                or a.d48
+                or a.full_link_source
+                or a.white_geometry
+            ) and rank == 0:
                 if a.d62_source:
                     result.update(
                         d62.compare(
@@ -812,9 +855,11 @@ def main():
     )
     if a.link45:
         count = max(a.sequences, a.calibration)
+        if a.raw_oprd or a.simopd:
+            import link06
         offsets = (
             link06.prompts(offsets, reserved, count, a.seed)
-            if a.link06
+            if a.link06 or a.raw_oprd or a.simopd
             else link45.training_ids(offsets, reserved, count)
         )
         if rank == 0:
@@ -831,7 +876,13 @@ def main():
                 prior = prior[: a.sequences]
             if offsets[: len(prior)].tolist() != prior:
                 raise ValueError("D49 training prompts changed")
-        if a.white_geometry:
+        if a.simopd:
+            import sim69
+
+            adapter = sim69.Objective(student.model)
+        elif a.raw_oprd:
+            adapter = Objective(student.model, normalized=False)
+        elif a.white_geometry:
             import white_dd
 
             adapter = white_dd.prepare(
@@ -960,7 +1011,7 @@ def main():
             device_ids=[local],
             broadcast_buffers=False,
             gradient_as_bucket_view=True,
-            find_unused_parameters=a.offline_rd,
+            find_unused_parameters=a.offline_rd or a.raw_oprd or a.simopd,
         )
     params = list(student.parameters())
     masters = [torch.nn.Parameter(x.detach().float().clone()) for x in params]
@@ -991,6 +1042,35 @@ def main():
                 f"Flex-KD calibrated on {a.calibration} windows, selected {len(order)} features",
                 flush=True,
             )
+    bank = None
+    if a.simopd:
+        # Distinct warmup prompts from the same training pool, outside the 200 batches.
+        warm_ids = link06.prompts(
+            torch.randperm(len(train), generator=torch.Generator().manual_seed(a.seed)),
+            reserved,
+            a.sequences + a.batch,
+            a.seed,
+        )[a.sequences :]
+        warm = train[warm_ids[rank::world]].to(device="cuda", dtype=torch.long)
+        student.eval()
+        with torch.no_grad():
+            tokens, valid = link45.rollout(
+                student, warm[:, : a.prefix].contiguous(), a.response
+            )
+            sv, tv = [], []
+            for i in range(0, len(tokens), 4):
+                part, mask = tokens[i : i + 4], valid[i : i + 4]
+                sv.append(
+                    sim69.response_vectors(
+                        student.model(part, use_cache=False).last_hidden_state, mask
+                    )
+                )
+                tv.append(sim69.teacher_vectors(teacher, part, mask))
+            bank = sim69.append_bank(None, torch.cat(sv), torch.cat(tv))
+        if rank == 0:
+            print(
+                f"SimOPD bank ready: {len(bank[0])} paired warmup responses", flush=True
+            )
     start = time.monotonic()
     seen = 0
     response_total = 0
@@ -1018,9 +1098,15 @@ def main():
                 print(
                     "D67 phase: generating 32 concurrent rollouts per GPU", flush=True
                 )
-            tokens, valid, support = link45.rollout(
-                student, windows[:, : a.prefix].contiguous(), a.response, top16=True
-            )
+            if a.raw_oprd or a.simopd:
+                tokens, valid = link45.rollout(
+                    student, windows[:, : a.prefix].contiguous(), a.response
+                )
+                support = None
+            else:
+                tokens, valid, support = link45.rollout(
+                    student, windows[:, : a.prefix].contiguous(), a.response, top16=True
+                )
             if a.large_rollout and step == 1 and rank == 0:
                 print(
                     "D67 phase: training forward/backward in microbatches of 4",
@@ -1028,7 +1114,46 @@ def main():
                 )
             model.train()
             model.zero_grad(set_to_none=True)
-            if a.cross_share is not None:
+            if a.simopd:
+                vectors_s, vectors_t = [], []
+                objective = torch.zeros((), device=tokens.device)
+                for i in range(0, len(tokens), 4):
+                    part, mask = tokens[i : i + 4], valid[i : i + 4]
+                    tv = sim69.teacher_vectors(teacher, part, mask)
+                    with model.no_sync() if i + 4 < len(tokens) else nullcontext():
+                        chunk_loss, sv = model(part, mask, tv, *bank)
+                        weighted = chunk_loss * (len(part) / len(tokens))
+                        weighted.backward()
+                    objective.add_(weighted.detach())
+                    vectors_s.append(sv)
+                    vectors_t.append(tv)
+                bank = sim69.append_bank(
+                    bank, torch.cat(vectors_s), torch.cat(vectors_t)
+                )
+                for x, m in zip(params, masters, strict=True):
+                    m.grad = x.grad.float() if x.grad is not None else None
+                model.zero_grad(set_to_none=True)
+                count = valid.sum().detach().float()
+                dist.all_reduce(count)
+                info = {
+                    "simopd_kl": objective.detach(),
+                    "response_tokens": count / world,
+                    "bank_size": torch.tensor(
+                        float(len(bank[0])), device=tokens.device
+                    ),
+                }
+            elif a.raw_oprd:
+                objective = backward_batch(model, teacher, tokens, valid, a.prefix, 4)
+                for x, m in zip(params, masters, strict=True):
+                    m.grad = x.grad.float() if x.grad is not None else None
+                model.zero_grad(set_to_none=True)
+                count = valid.sum().detach().float()
+                dist.all_reduce(count)
+                info = {
+                    "oprd_mse": objective.detach(),
+                    "response_tokens": count / world,
+                }
+            elif a.cross_share is not None:
                 import d63
 
                 # DDP's normal backward reducer would mix the terms too early.
