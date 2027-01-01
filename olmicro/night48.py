@@ -12,6 +12,7 @@ import sys
 import time
 
 GIB = 2**30
+CHANNEL_RUNS = {"d59": ("300m-38750", 1000), "d60": ("300m-31250", 3000)}
 MODES = ("delta", "direct", "pca", "channels", "control")
 
 
@@ -38,23 +39,31 @@ def scale(audit, mode):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--d59", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    for name in CHANNEL_RUNS:
+        group.add_argument(
+            "--" + name, action="store_const", const=name, dest="experiment"
+        )
     parser.add_argument("--datadecide", action="store_true")
     parser.add_argument("--reuse-calibration", type=Path)
     args = parser.parse_args()
-    if args.d59:
+    experiment = args.experiment
+    if experiment:
+        size, _ = CHANNEL_RUNS[experiment]
         root = Path(os.environ["OL_ROOT"])
         if (
             args.reuse_calibration
             or args.datadecide
-            or os.environ.get("DD_SIZE") != "300m-38750"
-            or root.name != "datadecide-300m-38750"
+            or os.environ.get("DD_SIZE") != size
+            or root.name != "datadecide-" + size
         ):
-            parser.error("Use bash olmicro/run.sh d59 for a fresh 38750 calibration")
+            parser.error(f"Use bash olmicro/run.sh {experiment} for fresh calibration")
         if shutil.disk_usage(root.parent).free < 6 * GIB:
-            raise RuntimeError("D59 needs 6 GiB free before preparation")
+            raise RuntimeError(
+                f"{experiment.upper()} needs 6 GiB free before preparation"
+            )
         subprocess.run([sys.executable, "-u", "datadecide.py", str(root)], check=True)
-        run(True, d59=True)
+        run(True, experiment=experiment)
         return
     dd = args.datadecide
     if args.reuse_calibration and not dd:
@@ -62,10 +71,10 @@ def main():
     run(dd, args.reuse_calibration)
 
 
-def run(dd, reuse_calibration=None, *, d51=False, d59=False):
-    steps = 1000 if d59 else 200
-    single = d51 or d59
-    name = "d59" if d59 else "d51" if d51 else "d49" if dd else "d48"
+def run(dd, reuse_calibration=None, *, d51=False, experiment=None):
+    steps = CHANNEL_RUNS[experiment][1] if experiment else 200
+    single = d51 or bool(experiment)
+    name = experiment or ("d51" if d51 else "d49" if dd else "d48")
     root = Path(os.environ["OL_ROOT"]).resolve(strict=True)
     out = root / "runs" / time.strftime(f"night-{name}-%Y%m%d-%H%M%S")
     out.mkdir()
@@ -168,8 +177,8 @@ def run(dd, reuse_calibration=None, *, d51=False, d59=False):
 
     record("audit", str(out / "audit/report.json"))
     print(summary["references"], flush=True)
-    if d59 and summary["references"]["teacher"]["delta"] >= 0:
-        raise ValueError("D59 gap requires a lower teacher NLL")
+    if experiment and summary["references"]["teacher"]["delta"] >= 0:
+        raise ValueError(f"{experiment.upper()} gap requires a lower teacher NLL")
     finals = {}
     for mode in ("channels",) if single else MODES:
         if free() < 4:
@@ -198,7 +207,7 @@ def run(dd, reuse_calibration=None, *, d51=False, d59=False):
             "--late-student",
             *(["--datadecide"] if dd else []),
             *(["--d51"] if single else []),
-            *(["--link06", "d57-channels"] if d59 else []),
+            *(["--link06", "d57-channels"] if experiment else []),
             "--adapter",
             str(adapter),
             "--d48",
@@ -216,9 +225,9 @@ def run(dd, reuse_calibration=None, *, d51=False, d59=False):
             "--calibration",
             "4096",
             "--eval-every",
-            "50" if d59 else "20",
+            "50" if experiment else "20",
             "--rolling-every",
-            "100" if d59 else "50" if d51 else "0",
+            "100" if experiment else "50" if d51 else "0",
         )
         folder = out / mode
         if code:
@@ -253,7 +262,7 @@ def run(dd, reuse_calibration=None, *, d51=False, d59=False):
         )
         for k in ("student", "teacher", "merge"):
             result["vs_" + k] = paired(windows[-1], refs[k])
-        if d59:
+        if experiment:
             result.update(
                 gap_pct=rows[-1]["dolma_gap_closed_pct"],
                 wiki_delta=rows[-1]["delta_vs_student"],

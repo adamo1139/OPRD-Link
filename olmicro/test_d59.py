@@ -9,9 +9,15 @@ import night48
 
 
 class TestD59(unittest.TestCase):
-    def test_pipeline(self):
+    def test_d59(self):
+        self.pipeline("d59", "300m-38750", 1000)
+
+    def test_d60(self):
+        self.pipeline("d60", "300m-31250", 3000)
+
+    def pipeline(self, experiment, size, steps):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve() / "datadecide-300m-38750"
+            root = Path(tmp).resolve() / ("datadecide-" + size)
             calls = []
 
             def execute(cmd, **kwargs):
@@ -54,7 +60,7 @@ class TestD59(unittest.TestCase):
                     self.assertIn("--d51", cmd)
                     for key, value in {
                         "--link06": "d57-channels",
-                        "--sequences": "64000",
+                        "--sequences": str(steps * 64),
                         "--lr": "5e-6",
                         "--batch": "64",
                         "--eval-every": "50",
@@ -66,7 +72,7 @@ class TestD59(unittest.TestCase):
                     (folder / "metrics.jsonl").write_text(
                         json.dumps(
                             dict(
-                                step=1000,
+                                step=steps,
                                 dolma_nll=2.25,
                                 dolma_ppl=9.49,
                                 dolma_gap_closed_pct=75,
@@ -75,13 +81,13 @@ class TestD59(unittest.TestCase):
                         )
                     )
                     (folder / "windows.jsonl").write_text("[2.25,2.25]")
-                    (folder / "step_01000").mkdir()
-                    (folder / "step_01000/checkpoint_complete").touch()
+                    (folder / f"step_{steps:05d}").mkdir()
+                    (folder / f"step_{steps:05d}/checkpoint_complete").touch()
                 return SimpleNamespace(returncode=0)
 
             with (
-                patch.dict(os.environ, OL_ROOT=str(root), DD_SIZE="300m-38750"),
-                patch("sys.argv", ["night48.py", "--d59"]),
+                patch.dict(os.environ, OL_ROOT=str(root), DD_SIZE=size),
+                patch("sys.argv", ["night48.py", "--" + experiment]),
                 patch("night48.subprocess.run", side_effect=execute),
                 patch(
                     "night48.shutil.disk_usage",
@@ -90,5 +96,7 @@ class TestD59(unittest.TestCase):
             ):
                 night48.main()
             self.assertEqual(calls, ["prepare", "calibration", "audit", "channels"])
-            summary = night48.read(next(root.glob("runs/night-d59-*/summary.json")))
+            summary = night48.read(
+                next(root.glob(f"runs/night-{experiment}-*/summary.json"))
+            )
             self.assertEqual(summary["channels"]["vs_merge"]["delta"], -0.25)

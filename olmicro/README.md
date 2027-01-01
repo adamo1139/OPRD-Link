@@ -749,3 +749,15 @@ Under `runs/night-d59-*/`, follow `channels.log` during training and
 read `summary.json` for paired Dolma comparisons. WikiText and Dolma
 are evaluated at 0, 1, 5 and every 50 steps. One rolling export is kept
 every 100 steps and the final export is `channels/step_01000`.
+
+### D60 — DataDecide 300M at 20.48B → 30.01B tokens
+
+Run `bash olmicro/run.sh d60` on eight GPUs with 6 GiB free. This uses
+step31250-seed-default and the same step45787 teacher as D59. It recalibrates
+on 4096 prompts and repeats the student, teacher and 50/50 merge audit.
+Train from the original earlier student for 3000 updates at 5e-6 with the
+D59 loss and schedule. The batch of 64 uses 192,000 distinct training
+window IDs across the run, excluding the 512 Dolma evaluation windows.
+Under `datadecide-300m-31250/runs/night-d60-*/`, follow `channels.log`
+and check `summary.json`. Exports include one rolling model every 100
+steps and the final `channels/step_03000`. These omit optimizer and RNG state.

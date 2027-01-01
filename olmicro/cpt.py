@@ -234,15 +234,17 @@ def main():
     if a.link06:
         import link06
 
-        d59 = (
+        from night48 import CHANNEL_RUNS
+
+        earlier_student = (
             a.d51
-            and datadecide.SIZE == "300m-38750"
+            and (datadecide.SIZE, a.sequences // 64) in CHANNEL_RUNS.values()
             and a.link06 == "d57-channels"
-            and a.sequences == 64000
+            and a.sequences % 64 == 0
             and a.lr == 5e-6
         )
         if not (
-            (d59 or (a.d50_a and datadecide.SIZE == "300m"))
+            (earlier_student or (a.d50_a and datadecide.SIZE == "300m"))
             and a.datadecide
             and a.calibration == 4096
             and a.batch == 64
@@ -266,9 +268,13 @@ def main():
         if a.link06.startswith("d57-"):
             pilot = a.sequences == 12800 and a.lr == 2e-5
             d58 = a.link06 == "d57-channels" and a.sequences == 320000 and a.lr == 5e-6
-            if a.anchor_source or a.budget_seconds or not (pilot or d58 or d59):
+            if (
+                a.anchor_source
+                or a.budget_seconds
+                or not (pilot or d58 or earlier_student)
+            ):
                 p.error(
-                    "Expected D57 (200 steps at 2e-5) or Channels at 5e-6 (D58 5000, D59 1000)"
+                    "Expected D57 (200 steps at 2e-5) or Channels at 5e-6 (D58 5000, D59 1000, D60 3000)"
                 )
         if a.anchor_source:
             a.anchor_source = str(a.anchor_source.resolve(strict=True))
