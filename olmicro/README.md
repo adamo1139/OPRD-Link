@@ -832,3 +832,197 @@ student and reports matched D60 comparisons. Individual modes are
   Cross. This asymmetric PCGrad variant preserves Cross. In D,
   `grad_cosine` is measured before projection, `grad_share_cross` after.
   The reported scalar loss describes the unprojected objective.
+
+## Wyniki i wnioski: D40–D71
+
+Poniższy zapis pochodzi z wyników i logów przekazanych w trakcie eksperymentów;
+nie wszystkie raporty z riggi są dostępne lokalnie. Podane SE to sparowany
+błąd standardowy różnic NLL między oknami ewaluacyjnymi, jeśli zaznaczono.
+Nie jest to niepewność między seedami. Wybrane minimum wielu ewaluacji
+może być optymistyczne. NLL niżej oznacza lepiej; zamknięta luka na Dolma to
+`100 × (NLL_student − NLL_model) / (NLL_student − NLL_teacher)` dla danej
+pary i zestawu okien. Nie porównywać bezpośrednio procentów między parami.
+WikiText i Dolma są osobnymi pomiarami; ich względne wyniki mogą się różnić.
+
+### Olmicro: D40–D48
+
+Na wspólnej ewaluacji Dolma dla pary Olmicro 810M: teacher miał NLL 2.19967,
+a student 2.50905. D40 z Flex-KD zakończył na 3.65124; D41, kontrola z
+reverse KL, na 2.47960. D43 z delta U-CKA i reverse KL osiągnął 2.48063;
+D43 minus D41 wyniosło +0.001035 ± 0.000160 SE. W audycie gradientów D43
+ważona delta miała około 8.85% sumy norm komponentów na początku i 13.97%
+przy step 500; jej cosinus z gradientem KL wynosił odpowiednio +0.0203 i
+−0.0439. To pomiar gradientów, nie udział w aktualizacji AdamW.
+
+D44 (delta alpha 10) osiągnął 2.54520, czyli +0.06560 ± 0.00158 SE
+względem D41. D45, pełny Link v0.2, osiągnął 2.59026; D45 minus D41
++0.11066 ± 0.00651 SE. Spadek straty geometrycznej nie zagwarantował
+poprawy NLL.
+
+D46 użył bliższych checkpointów Olmicro 950B i 1T. Na wspólnej Dolma
+student miał NLL 2.20696, teacher 2.19967, a merge 50/50 2.17167 —
+lepiej niż oba. D47 pokazał m.in. minima CE w pobliżu interpolacji wag,
+ale nie dowiódł, że to samo zjawisko wystąpi dla innych modeli. W D48
+przy step 200 student startował z 2.20696, a końcowe NLL wynosiły: delta
+2.21629, direct 2.21732, PCA 2.21375, channels 2.21309 oraz control
+2.21656. PCA i channels były lepsze od control, ale wszystkie pogorszyły
+wynik względem studenta i merge. Nie należy traktować 50-krokowej ablacji
+jako dowodu stabilności dłuższego treningu.
+
+### DataDecide: D49–D57
+
+D49 zmienił jednocześnie model, architekturę, tokenizer i dane względem
+Olmicro; nie izoluje więc samego MHA. Dla pary step42500 → step45787
+na wspólnym Dolma student miał NLL 2.360672, teacher 2.349356, a merge
+50/50 2.352805. Na step 200 delta osiągnęła 2.357150, direct 2.356883,
+PCA 2.356097, channels 2.355766 i control 2.357912. Dla channels minus
+control różnica wyniosła −0.002146 ± 0.000248 SE. Wszystkie nadal ustępowały
+merge. W tej konfiguracji Channels wykorzystuje PCA teachera i porównuje
+projekcje obu modeli w tych samych współrzędnych; nie jest to pełny obrót
+Procrustesa wektorów studenta podczas straty.
+
+D50-A z channels oraz nadzorem final norm i head osiągnął minimum Dolma
+2.354293 na step 840 (56.37% luki), a na końcowym step 1000 2.355932
+(41.89%). Zapisywano rolling i final, więc minimum z logu nie musi być
+dostępnym checkpointem. Pełny Link v0.2 na tym samym punkcie startowym
+pogorszył NLL do 2.384873 na step 200. Biegi różniły się receptą, dlatego
+porównanie nie izoluje samej rotacji.
+
+W ablacji D51 na step 50 hidden osiągnął 2.357271, random 2.357846,
+local 2.357911, delta 2.358283, FFN 2.358588, global 2.358627,
+Procrustes 2.360031 i attention 2.360072. D52: PCA z losowymi grupami
+2.356980, PCA-local 2.357720, a trzy warianty w native coordinates
+2.359747–2.360197. D53 na step 50: ortogonalny 2.357721, szeroki PCA
+1024 2.357888, centrowany 2.358161, bez centrowania 2.359205; wszystkie
+były gorsze od D52 PCA-random 2.356980. To krótkie testy: nie dowodzą,
+że węższa projekcja ma wyższy sufit po dłuższym treningu.
+
+D50-White v0.3 zakończył na 2.363110, v0.4 corr na 2.360491,
+v0.4 var na 2.360092, a v0.4 cov na 2.359901. Dodatkowe próby na step
+200 dały: output-only 2.359490, v0.5 2.359978 i v0.5-balanced 2.360596.
+Różnice sparowane wynosiły v0.5 minus output +0.000488 ± 0.000102 SE oraz
+v0.5-balanced minus output +0.001105 ± 0.000135 SE. Zmniejszanie metryk
+var/cov nie przełożyło się tutaj na lepszy wynik Dolma.
+
+D54-A na step 50 osiągnął 2.358989; D54-C 2.355607. D55-C z rankingiem
+256 kierunków PCA według gradientu teachera osiągnął 2.354876; różnica
+D55-C minus D54-C wyniosła −0.000731 ± 0.000153 SE. To inspiracja Flex-KD,
+nie reprodukcja całego oryginalnego algorytmu. Długi D55-C osiągnął minimum
+2.354574 przy step 100, po czym pogarszał się do 2.439091 na step 5265.
+Ustalony cel 80% luki nie został osiągnięty. Krótkie wyniki D54/D55 były
+więc mylące jako wskaźnik długiej stabilności.
+
+D56-A z 1024 kierunkami osiągnął na step 200 2.355614; D56-B z dodatkowym
+sampled Cross 2.352725 (70.23% luki), a D56-C z odświeżaniem anchorów
+2.354642. D57 cross-only osiągnął 2.356527 na step 200; D57-Channels plus
+Cross 2.353863, różnica −0.002665 ± 0.000315 SE wobec cross-only. WikiText
+D57-Channels wynosił 3.218761 wobec 3.219257 na starcie; nie pokazuje to
+uniwersalnego braku degradacji poza tym zestawem.
+
+### D58–D60: rosnąca odległość checkpointów
+
+| Run / step | Student → teacher | NLL student | NLL teacher | NLL model | Luka zamknięta | Wiki delta |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| D58 / 400, najlepszy w dostępnych logach | 42500 → 45787 | 2.360672 | 2.349356 | 2.353316 | 65.01% | −0.000460 |
+| D58 / 650 | jw. | 2.360672 | 2.349356 | 2.353547 | 62.97% | −0.000634 |
+| D59 / 850, ostatnia ewaluacja przed awarią | 38750 → 45787 | 2.368634 | 2.349356 | 2.360554 | 41.92% | −0.000051 |
+| D60 / 450 | 31250 → 45787 | 2.422875 | 2.349356 | 2.458552 | −48.53% | +0.041456 |
+
+D58 przerwano po step 682; różnica step 650 minus 400 wynosiła
++0.000231 ± 0.000112 SE na tych samych oknach. D59 przerwano około step 871;
+step 850 minus student wynosił −0.008080 ± 0.001000 SE, a minus merge
++0.008211 ± 0.001006 SE. D60 przerwano około step 550; merge startowych
+wag miał NLL 2.370397, 71.38% luki. D59 i D60 miały tę samą receptę,
+ale osobne kalibracje i różne pary; tokenowa odległość checkpointów
+wzrosła mniej więcej 2×, natomiast początkowa luka NLL wzrosła około 3.8×.
+
+### D61–D65: audyty i balans gradientów
+
+D61 porównał oryginalnego studenta D60 i rolling step 500 na czterech
+batchach audytowych. Na początku normy globalnych gradientów Channels,
+ważonego Cross i diagnostycznego CE wynosiły 0.32078, 0.006735 i 0.5936;
+cosinus Channels–Cross −0.166 i całego gradientu względem CE +0.279.
+Na step 500: odpowiednio 0.06509, 0.01013 i 0.8127; cosinusy −0.438
+oraz −0.123. CE służył tylko jako diagnostyka, nie jako składnik treningu.
+Wynik wskazuje na konflikt w badanych batchach, ale nie dowodzi jego
+przyczyn ani tego, że średni gradient wyjaśnia każdy krok AdamW.
+
+D62 zastosował wybór kierunków PCA inspirowany Flex-KD, przy stałej wadze
+Cross 0.1. Na step 200 Dolma wyniosła 2.450505, o +0.000610 ± 0.000497 SE
+względem D60 na tym samym kroku; Wiki pogorszyła się o 0.003796 względem
+D60. Nie wykazano poprawy. To nie była pełna reprodukcja Flex-KD.
+
+D63, step 200: A z dynamicznym bilansem 50% normy Cross osiągnął 2.423551;
+B cross-only 2.438738; C z celem 80% Cross 2.434783; D z projekcją
+konfliktującego gradientu 2.425854. Start wynosił 2.422875. A względem D60
+był lepszy o 0.026344 ± 0.001609 SE, ale nie poprawił wyraźnie studenta.
+Końcowy cosinus Channels–Cross w A wynosił −0.560. Udział 50% opisuje
+stosunek norm komponentów przed sumowaniem, clippingiem i AdamW, nie 50%
+wpływu na wynik czy parametrów po aktualizacji.
+
+D64/D65 na held-out kontekstach znalazły zgodność warstw po przekątnej:
+średnie liniowe CKA 0.984130 dla oryginalnego studenta, 0.981924 dla D60 step
+500 i 0.984617 dla D63-A step 200. Średnia korelacja matched features na
+check split wyniosła odpowiednio 0.5115, 0.5007 i 0.5191. Wysokie CKA
+nie dowodzi zgodności pojedynczych współrzędnych ani tego, że poprawa
+geometrii musi poprawić NLL. Dopasowanie po przekątnej dotyczy tej pary,
+nie jest założeniem dla różnych architektur.
+
+### D66–D70: feature matching i nowe baseline’y
+
+D66/D67 dopasowują PCA feature’y osobno dla studenta i teachera w każdej
+warstwie: 64 okna fit, 32 check, do 256 wymiarów, przypisanie Hungarian
+według bezwzględnej korelacji i dopasowanie znaków. D66 używa batch 64.
+D67 ostatecznie użył batch 256: 32 rollouty/GPU, prefix 256, do 256
+wygenerowanych tokenów oraz mikrobatch 4 w forward/backward. Dlatego nie
+jest jednoczynnikową ablacją D63. D66 użytkownik oceniał w trakcie jako
+nieobiecujący; końcowe liczby nie zostały tu przekazane.
+
+D67 na step 200 miał Dolma 2.444532 (+0.021657 ± 0.001742 SE względem
+studenta), Wiki 3.339954 (+0.007273) oraz `grad_cosine = −0.6631`.
+Różnica wobec D60 na tym kroku to −0.005363 ± 0.003400 SE; różnice w
+ustawieniach uniemożliwiają przypisanie jej samemu feature matchingowi.
+Szacowane MFU 7.60% używa 86 TFLOP/s na GPU jako umownego mianownika;
+to oszacowanie, nie licznik sprzętowy. Peak na raportowanej karcie 11.84 GiB.
+
+D68 to raw OPRD-Vanilla: on-policy MSE residual outputs wszystkich bloków
+na odpowiedzi, bez Link, Cross i normalizacji. Użytkownik zgłosił bardzo
+zły wynik; dokładne metryki nie zostały przekazane. Czysta strata nie daje
+bezpośredniego gradientu osobnej końcowej normie ani LM head.
+
+D69 to SimOPD: średnia z unormowanych stanów tokenów odpowiedzi po końcowej
+normie, podobieństwa do sparowanego FIFO do 2048 odpowiedzi, teacher→student
+KL i temperatura 0.1. Na step 200 Dolma 2.429497 (+0.006622 ± 0.000302 SE),
+Wiki 3.336613 (+0.003932), zamknięta luka −9.01%. To sygnał relacyjny na
+poziomie odpowiedzi i końcowej reprezentacji, nie gęsty nadzór każdej warstwy.
+`response_tokens` i `targets` w D68/D69 mają znany problem skali między
+średnią ranków i globalnym zliczaniem; nie używać ich jako globalnej liczby
+wygenerowanych tokenów bez ponownego sprawdzenia.
+
+D70-A i B są adaptacjami inspirowanymi [FDD](https://aclanthology.org/2025.acl-long.1125/),
+nie reprodukcją pełnej metody z publikacji. A porównuje zmiany log-probabilities
+między sąsiednimi stanami, B same stany, po projekcji przez własne final norm
+oraz head każdego modelu. Wszystkie bloki, ważne tokeny odpowiedzi i stała
+próbka 256 wspólnych tokenów słownika; centered Smooth L1 po normalizacji
+RMS teachera. To restricted softmax, nie pełna dystrybucja. Brak końcowego
+output KD; osobnych lossów A i B nie łączono. Użytkownik zgłosił brak
+poprawy, lecz nie podał tabel wyników. Ograniczony słownik i logit lens we
+wczesnych blokach wymagają ostrożnej interpretacji.
+
+### D71: powtórzenie D59, 2000 kroków
+
+D71 wraca do pary 38750 → 45787, używa recepty D59: hidden PCA Channels
+plus 0.1 sampled Cross, LR 5e-6, batch 64, seed 221, eval co 50 i rolling
+co 100 kroków. Polecenie `bash olmicro/run.sh d71` wykonuje nową kalibrację,
+audyt i trening, wymaga ośmiu GPU i co najmniej 6 GiB wolnego przed
+przygotowaniem. Output treningowy jest transmitowany do konsoli i logu.
+
+Pierwszy bieg uległ awarii CUDA po step 989 na rank 2; brak w przekazanym
+fragmencie wyników Dolma/Wiki, więc nie da się ocenić przebiegu jakości.
+Po restarcie hosta dodano `bash olmicro/run.sh d71-resume`: znajduje ostatni
+kompletny rolling, zachowuje go, używa tej samej kalibracji i kolejności
+promptów, przechodzi do następnego batcha i zapisuje osobny run. Metryki
+odnoszą się do oryginalnego studenta; numeracja kroków jest ciągła. Optimizer
+i RNG startują od nowa, z 20-krokowym warm-upem LR; nie jest to bitowo
+dokładna kontynuacja. Wznowienie obsługuje także opcjonalne `--checkpoint`
+z pełną ścieżką. Wynik wznowionego D71 nie został jeszcze przekazany.
