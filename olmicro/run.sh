@@ -191,9 +191,9 @@ case "$mode" in
     entry=audit61.py;;
  d71-resume)
     export DD_SIZE=300m-38750 OL_ROOT="$ROOT/datadecide-300m-38750" HF_HUB_OFFLINE=1
-    export CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}
+    export CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,3,4,5,6,7}
     IFS=, read -ra dev <<< "$CUDA_VISIBLE_DEVICES"
-    [[ ${#dev[@]} == 8 ]] || { echo "D71 requires eight GPUs"; exit 1; }
+    [[ ${#dev[@]} == 7 ]] || { echo "D71 restart requires seven GPUs"; exit 1; }
     exec flock -n "$ROOT/.d51.lock" "$PY" -u resume71.py "$@";;
  d59|d60|d71)
     if [[ "$mode" == d60 ]]; then DD_SIZE=300m-31250; else DD_SIZE=300m-38750; fi

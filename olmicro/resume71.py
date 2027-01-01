@@ -85,6 +85,12 @@ def main():
     if not matches:
         raise ValueError(f"No training metrics at checkpoint step {step}")
     targets = matches[-1]["targets"]
+    seen = matches[-1]["sequences"]
+    devices = os.environ.get("CUDA_VISIBLE_DEVICES", "0,1,3,4,5,6,7").split(",")
+    if len(devices) != 7 or len(set(devices)) != 7 or "2" in devices:
+        raise ValueError("D71 restart requires seven distinct GPUs and excludes GPU 2")
+    batch = 56
+    total = seen + (2000 - step) * batch
     adapter = Path(audit["source"]) / "components.pt"
     if not adapter.is_file():
         raise ValueError(f"Original calibration missing: {adapter}")
@@ -94,7 +100,7 @@ def main():
         "-m",
         "torch.distributed.run",
         "--standalone",
-        "--nproc-per-node=8",
+        "--nproc-per-node=7",
         "cpt.py",
         "--root",
         str(root),
@@ -115,11 +121,11 @@ def main():
         "--lr",
         "5e-6",
         "--batch",
-        "64",
+        str(batch),
         "--micro",
         "8",
         "--sequences",
-        "128000",
+        str(total),
         "--calibration",
         "4096",
         "--eval-every",
@@ -132,9 +138,15 @@ def main():
         str(step),
         "--resume-targets",
         str(targets),
+        "--resume-sequences",
+        str(seen),
     ]
+    os.environ["CUDA_VISIBLE_DEVICES"] = ",".join(devices)
     os.environ["D48_SHA"] = audit["adapter_sha256"]
     print(f"Resuming {checkpoint} at step {step}; output {out}", flush=True)
+    print(
+        f"GPUs {devices}, batch {batch}, already processed {seen} sequences", flush=True
+    )
     print(
         "Fresh optimizer and RNG; 20-step LR warmup. Original checkpoint remains untouched.",
         flush=True,

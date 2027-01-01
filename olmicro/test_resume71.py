@@ -28,3 +28,54 @@ class Resume71Test(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SevenGpuCommandTest(unittest.TestCase):
+    def test_command_preserves_seen_sequences_and_targets(self):
+        import os
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "datadecide-300m-38750"
+            run = root / "runs/night-d71-20270101-190000"
+            folder = run / "channels"
+            ckpt = folder / "rolling/step_00900"
+            ckpt.mkdir(parents=True)
+            (ckpt / "checkpoint_complete").touch()
+            (ckpt / "model.safetensors").touch()
+            (folder / "args.json").write_text(
+                json.dumps({"steps": 2000, "objective": "link06_d57-channels"})
+            )
+            (folder / "metrics.jsonl").write_text(
+                json.dumps({"step": 900, "targets": 12345, "sequences": 57600}) + "\n"
+            )
+            calibration = run / "calibration"
+            calibration.mkdir()
+            (calibration / "components.pt").touch()
+            (run / "audit").mkdir()
+            (run / "audit/report.json").write_text(
+                json.dumps({"source": str(calibration), "adapter_sha256": "x"})
+            )
+            commands = []
+            with (
+                patch.dict(
+                    os.environ,
+                    {"OL_ROOT": str(root), "CUDA_VISIBLE_DEVICES": "0,1,3,4,5,6,7"},
+                ),
+                patch("sys.argv", ["resume71.py"]),
+                patch(
+                    "resume71.live_run",
+                    side_effect=lambda cmd, path: commands.append(cmd) or 0,
+                ),
+            ):
+                resume71.main()
+            cmd = commands[0]
+            self.assertIn("--nproc-per-node=7", cmd)
+            for key, value in {
+                "--batch": "56",
+                "--sequences": "119200",
+                "--resume-sequences": "57600",
+                "--resume-step": "900",
+                "--resume-targets": "12345",
+            }.items():
+                self.assertEqual(cmd[cmd.index(key) + 1], value)

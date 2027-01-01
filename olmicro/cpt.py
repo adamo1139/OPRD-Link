@@ -226,6 +226,7 @@ def main():
     p.add_argument("--resume-d71", type=Path)
     p.add_argument("--resume-step", type=int, default=0)
     p.add_argument("--resume-targets", type=int, default=0)
+    p.add_argument("--resume-sequences", type=int, default=0)
     p.add_argument("--mfu-peak-tflops", type=float, default=86.0)
     p.add_argument("--d51", action="store_true")
     p.add_argument("--adapter")
@@ -238,8 +239,9 @@ def main():
             datadecide.SIZE == "300m-38750"
             and a.d51
             and a.link06 == "d57-channels"
-            and a.sequences == 128000
-            and a.batch == 64
+            and a.batch in (56, 64)
+            and a.resume_sequences > 0
+            and a.sequences == a.resume_sequences + (2000 - a.resume_step) * a.batch
             and 0 < a.resume_step < 2000
             and a.resume_step % 100 == 0
             and a.resume_targets >= 0
@@ -248,7 +250,7 @@ def main():
         a.resume_d71 = str(a.resume_d71.resolve(strict=True))
         if not (Path(a.resume_d71) / "checkpoint_complete").is_file():
             p.error("Incomplete D71 rolling checkpoint")
-    elif a.resume_step or a.resume_targets:
+    elif a.resume_step or a.resume_targets or a.resume_sequences:
         p.error("Resume step and targets require a checkpoint")
     if sum(bool(x) for x in (a.raw_oprd, a.simopd, a.functional70)) > 1:
         p.error("Choose one distillation objective")
@@ -312,17 +314,18 @@ def main():
             a.d51
             and (
                 a.d62_source
+                or a.resume_d71
                 or (datadecide.SIZE, a.sequences // 64) in CHANNEL_RUNS.values()
             )
             and a.link06 == "d57-channels"
-            and a.sequences % 64 == 0
+            and (a.resume_d71 or a.sequences % 64 == 0)
             and a.lr == 5e-6
         )
         if not (
             (earlier_student or (a.d50_a and datadecide.SIZE == "300m"))
             and a.datadecide
             and a.calibration == 4096
-            and a.batch == (256 if a.large_rollout else 64)
+            and (a.resume_d71 or a.batch == (256 if a.large_rollout else 64))
             and a.seed == 221
             and not a.channel_ablation
             and not a.smoke
@@ -497,7 +500,7 @@ def main():
     if (
         min(a.length, a.batch, a.micro, a.sequences, a.eval_every) < 1
         or a.batch % world
-        or a.sequences % world
+        or (not a.resume_d71 and a.sequences % world)
         or a.rolling_every < 0
         or not 0 < a.lr < 1
         or not 0 < a.cpt_share < 1
@@ -515,8 +518,8 @@ def main():
             or a.local_steps
             or a.bench_steps
             or a.batch != world * a.micro
-            or a.sequences % a.batch
-            or a.calibration % world
+            or (not a.resume_d71 and a.sequences % a.batch)
+            or (not a.resume_d71 and a.calibration % world)
             or not world
             <= a.calibration
             <= (4096 if a.channel_ablation or a.link06 else a.sequences)
@@ -595,7 +598,7 @@ def main():
         a.dolma_eval_seed = eval_dolma.EVAL_SEED
     if a.smoke:
         a.sequences = min(a.sequences, 2 * a.batch)
-    a.steps = (a.sequences + a.batch - 1) // a.batch
+    a.steps = 2000 if a.resume_d71 else (a.sequences + a.batch - 1) // a.batch
     path = a.root / student_dir if distilling else a.root / "runs" / SOURCE
     if not distilling:
         check_source(path)
@@ -1050,7 +1053,7 @@ def main():
         )
         if offsets.tolist() != original_prompts[: len(offsets)]:
             raise ValueError("D71 original prompt order differs")
-        offsets = offsets[a.resume_step * a.batch :]
+        offsets = offsets[a.resume_sequences :]
     model = (
         adapter
         if a.link45
@@ -1130,7 +1133,7 @@ def main():
                 f"SimOPD bank ready: {len(bank[0])} paired warmup responses", flush=True
             )
     start = time.monotonic()
-    seen = a.resume_step * a.batch
+    seen = a.resume_sequences
     response_total = a.resume_targets
     best_step, best_nll, first_hit = 0, float("inf"), None
     if a.link06:
