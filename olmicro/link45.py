@@ -151,7 +151,17 @@ class Link(torch.nn.Module):
         self.left, self.right, self.vocab = left, right, vocab
         self.opts = SimpleNamespace(**options)
 
-    def forward(self, teacher, ids, mask, candidates, seed, *, audit_terms=False):
+    def forward(
+        self,
+        teacher,
+        ids,
+        mask,
+        candidates,
+        seed,
+        *,
+        audit_terms=False,
+        raw_terms=False,
+    ):
         device = ids.device
         rows = records(ids, mask)
         b, j = mask.nonzero(as_tuple=True)
@@ -187,6 +197,8 @@ class Link(torch.nn.Module):
                     self.right,
                     ablation="pca-random",
                 )
+            if raw_terms:
+                return geom, cross
             if audit_terms:
                 return geom, d56.CROSS_WEIGHT * cross
             return self.finish(

@@ -351,6 +351,19 @@ class TestDataDecide(unittest.TestCase):
                         self.assertGreater(stats61["channels_share"], 0)
                         self.assertLess(stats61["channels_share"], 1)
                         self.assertIsNotNone(stats61["total_ce"])
+                        import d63
+
+                        params = list(s.parameters())
+                        masters = [
+                            torch.nn.Parameter(p.detach().float().clone())
+                            for p in params
+                        ]
+                        terms = net(t, ids, mask, top, 221, raw_terms=True)
+                        torch.testing.assert_close(terms[0], g)
+                        torch.testing.assert_close(terms[1] * 0.1, x)
+                        _, balanced = d63.balanced(terms, params, masters, mask, 0.5)
+                        self.assertAlmostEqual(balanced["grad_share_cross"].item(), 0.5)
+                        self.assertTrue(all(m.grad is not None for m in masters))
                         self.assertTrue(
                             all(param.grad is None for param in s.parameters())
                         )

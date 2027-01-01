@@ -799,3 +799,21 @@ Check ranking.json for overlap with the original 256 directions. Logs
 include paired Dolma NLL differences and SE, and WikiText NLL differences
 against D60 at 0, 1, 5 and every 50 steps. Negative differences favor D62.
 Rolling weights at 100 and final weights at 200 go under flex-d62-*.
+
+### D63-A — dynamic Cross weight
+
+Run `bash olmicro/run.sh d63-a` for 200 steps on eight GPUs. This repeats
+D60 with its original variance-ranked PCA axes, student, calibration,
+prompt order and evaluation windows. D62's feature ranking is disabled.
+The trainer separately sums Channels and raw Cross gradients across GPUs
+and normalizes both by the global response token count. All trainable
+student parameters contribute, including the final norm and LM head.
+
+Each step uses `cross_weight = min(100, channels_grad_norm / cross_grad_norm)`.
+The cap limits amplification of a small Cross gradient. Check `cross_capped`,
+`grad_cosine` and `grad_share_cross` live. The target 0.5 means equal
+component norms before summation, clipping and AdamW. Negative cosine
+indicates opposing gradients even at equal norms. Evaluate Dolma and
+WikiText against D60 at matched steps. The changing weight makes total
+loss hard to compare across steps. Rolling and final checkpoints are
+under `balanced-d63-a-*`.

@@ -214,12 +214,15 @@ def main():
     p.add_argument("--ranking-source")
     p.add_argument("--channel-ablation")
     p.add_argument("--d62-source")
+    p.add_argument("--cross-share", type=float)
     p.add_argument("--d51", action="store_true")
     p.add_argument("--adapter")
     p.add_argument("--geometry-weight", type=float, default=1.0)
     p.add_argument("--datadecide", action="store_true")
     p.add_argument("--calibrate-only", action="store_true")
     a = p.parse_args()
+    if a.cross_share is not None and (not a.d62_source or a.cross_share != 0.5):
+        p.error("D63-A requires the D60 reference and Cross gradient share 0.5")
     if a.d62_source and not (
         a.d51
         and a.link06 == "d57-channels"
@@ -229,7 +232,7 @@ def main():
         and a.eval_every == 50
         and not a.adapter
     ):
-        p.error("D62 requires the 200-step 31250 Channels experiment")
+        p.error("D62/D63 requires the 200-step 31250 Channels experiment")
     if a.ranking_source and not (
         str(a.anchor_source) == a.ranking_source
         and (
@@ -643,9 +646,19 @@ def main():
         if a.d62_source:
             import d62
 
-            meta["link_options"].update(
-                selection="teacher_gradient", ranking_windows=128
-            )
+            if a.cross_share is None:
+                meta["link_options"].update(
+                    selection="teacher_gradient", ranking_windows=128
+                )
+            else:
+                import d63
+
+                meta["link_options"].update(
+                    selection="variance",
+                    cross_weight="dynamic",
+                    cross_share=a.cross_share,
+                    max_cross_weight=d63.MAX_WEIGHT,
+                )
             baseline = d62.reference(previous, a.steps, a.dolma_eval_ids)
         (a.out / "args.json").write_text(json.dumps(meta, indent=2))
         if not (a.smoke or a.no_wandb):
@@ -827,7 +840,7 @@ def main():
                 adapter.left["link06_mode"] = a.link06
                 if a.link06 == "d57-channels":
                     d48.random_groups(adapter.left, a.seed, ("hidden",))
-                    if a.d62_source:
+                    if a.d62_source and a.cross_share is None:
                         import flex55
 
                         if rank == 0:
@@ -979,25 +992,38 @@ def main():
             )
             model.train()
             model.zero_grad(set_to_none=True)
-            objective, info = model(teacher, tokens, valid, support, a.seed + step)
-            objective.backward()
-            if (
-                channels_head_norm or a.full_link_source or a.white_geometry
-            ) and step == 1:
-                missing = [
-                    k
-                    for k, p in student.named_parameters()
-                    if not p.requires_grad or p.grad is None
-                ]
-                if missing:
-                    raise RuntimeError(f"Missing distillation gradients: {missing}")
-                if rank == 0:
-                    print(
-                        "Distillation gradients present for all student parameters",
-                        flush=True,
+            if a.cross_share is not None:
+                import d63
+
+                # DDP's normal backward reducer would mix the terms too early.
+                with model.no_sync():
+                    terms = model(
+                        teacher, tokens, valid, support, a.seed + step, raw_terms=True
                     )
-            for x, m in zip(params, masters, strict=True):
-                m.grad = x.grad.float()
+                    objective, info = d63.balanced(
+                        terms, params, masters, valid, a.cross_share
+                    )
+                    del terms
+            else:
+                objective, info = model(teacher, tokens, valid, support, a.seed + step)
+                objective.backward()
+                if (
+                    channels_head_norm or a.full_link_source or a.white_geometry
+                ) and step == 1:
+                    missing = [
+                        k
+                        for k, p in student.named_parameters()
+                        if not p.requires_grad or p.grad is None
+                    ]
+                    if missing:
+                        raise RuntimeError(f"Missing distillation gradients: {missing}")
+                    if rank == 0:
+                        print(
+                            "Distillation gradients present for all student parameters",
+                            flush=True,
+                        )
+                for x, m in zip(params, masters, strict=True):
+                    m.grad = x.grad.float()
             model.zero_grad(set_to_none=True)
             values = torch.stack([objective.detach(), *info.values()])
             dist.all_reduce(values)
