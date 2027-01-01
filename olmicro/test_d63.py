@@ -27,3 +27,21 @@ class Balance(unittest.TestCase):
         p = torch.nn.Parameter(torch.ones(1))
         with self.assertRaises(FloatingPointError):
             d63.balanced((p.sum(), 0 * p.sum()), [p], [p], torch.ones(2), 0.5)
+
+    def test_cross_and_projection(self):
+        p = torch.nn.Parameter(torch.ones(2))
+        m = torch.nn.Parameter(torch.zeros(2))
+        for share, project, sign, expected, actual in [
+            (1, False, -1, [2.0, 0.0], 1),
+            (0.8, False, -1, [17.0, 4.0], 0.8),
+            (0.5, True, -1, [5.0, 4.0], 5 / 9),
+            (0.5, True, 1, [8.0, 4.0], 0.5),
+        ]:
+            terms = (sign * 3 * p[0] + 4 * p[1], 2 * p[0])
+            _, stats = d63.balanced(
+                terms, [p], [m], torch.ones(1), share, project=project
+            )
+            self.assertAlmostEqual(stats["grad_share_cross"].item(), actual)
+            torch.testing.assert_close(m.grad, torch.tensor(expected))
+            if project:
+                self.assertEqual(stats["projection_active"].item(), float(sign < 0))

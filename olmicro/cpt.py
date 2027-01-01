@@ -215,14 +215,19 @@ def main():
     p.add_argument("--channel-ablation")
     p.add_argument("--d62-source")
     p.add_argument("--cross-share", type=float)
+    p.add_argument("--project-channels", action="store_true")
     p.add_argument("--d51", action="store_true")
     p.add_argument("--adapter")
     p.add_argument("--geometry-weight", type=float, default=1.0)
     p.add_argument("--datadecide", action="store_true")
     p.add_argument("--calibrate-only", action="store_true")
     a = p.parse_args()
-    if a.cross_share is not None and (not a.d62_source or a.cross_share != 0.5):
-        p.error("D63-A requires the D60 reference and Cross gradient share 0.5")
+    if a.cross_share is not None and (
+        not a.d62_source or a.cross_share not in (0.5, 0.8, 1.0)
+    ):
+        p.error("D63 requires D60 and a Cross share of 0.5, 0.8 or 1")
+    if a.project_channels and a.cross_share != 0.5:
+        p.error("D63-D requires the D63-A balance before projection")
     if a.d62_source and not (
         a.d51
         and a.link06 == "d57-channels"
@@ -655,10 +660,13 @@ def main():
 
                 meta["link_options"].update(
                     selection="variance",
-                    cross_weight="dynamic",
+                    cross_weight=1.0 if a.cross_share == 1 else "dynamic",
+                    project_channels=a.project_channels,
                     cross_share=a.cross_share,
                     max_cross_weight=d63.MAX_WEIGHT,
                 )
+                if a.cross_share == 1:
+                    meta["link_options"].update(hidden_loss=None, selection=None)
             baseline = d62.reference(previous, a.steps, a.dolma_eval_ids)
         (a.out / "args.json").write_text(json.dumps(meta, indent=2))
         if not (a.smoke or a.no_wandb):
@@ -837,7 +845,9 @@ def main():
             ):
                 raise ValueError("Adapter changed after audit")
             if a.link06 in ("d57-b", "d57-channels"):
-                adapter.left["link06_mode"] = a.link06
+                adapter.left["link06_mode"] = (
+                    "d57-b" if a.cross_share == 1 else a.link06
+                )
                 if a.link06 == "d57-channels":
                     d48.random_groups(adapter.left, a.seed, ("hidden",))
                     if a.d62_source and a.cross_share is None:
@@ -1001,7 +1011,12 @@ def main():
                         teacher, tokens, valid, support, a.seed + step, raw_terms=True
                     )
                     objective, info = d63.balanced(
-                        terms, params, masters, valid, a.cross_share
+                        terms,
+                        params,
+                        masters,
+                        valid,
+                        a.cross_share,
+                        project=a.project_channels,
                     )
                     del terms
             else:

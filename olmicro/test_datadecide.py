@@ -341,6 +341,19 @@ class TestDataDecide(unittest.TestCase):
                     if mode == "d57-channels":
                         expected = expected + distances["pca-random"]
                     torch.testing.assert_close(loss, expected)
+                    if mode == "d57-b":
+                        import d63
+
+                        params = list(s.parameters())
+                        masters = [
+                            torch.nn.Parameter(p.detach().float().clone())
+                            for p in params
+                        ]
+                        terms = net(t, ids, mask, top, 221, raw_terms=True)
+                        pure, info = d63.balanced(terms, params, masters, mask, 1)
+                        torch.testing.assert_close(pure, cross_ref)
+                        self.assertEqual(info["grad_share_cross"].item(), 1)
+                        self.assertTrue(all(m.grad is not None for m in masters))
                     if mode == "d57-channels":
                         import audit61
 

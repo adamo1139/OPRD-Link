@@ -817,3 +817,18 @@ indicates opposing gradients even at equal norms. Evaluate Dolma and
 WikiText against D60 at matched steps. The changing weight makes total
 loss hard to compare across steps. Rolling and final checkpoints are
 under `balanced-d63-a-*`.
+
+### D63-B, C and D
+
+Run `bash olmicro/run.sh d63-bcd` to run the three independent 200-step
+trials sequentially with live logs. Each starts from the original D60
+student and reports matched D60 comparisons. Individual modes are
+`d63-b`, `d63-c` and `d63-d`.
+
+* B uses only raw Cross with unit weight. It skips Channels differentiation.
+* C targets 80% Cross by gradient norm, subject to the same cap as A.
+* D starts with A's weighting. For negative global gradient dot products,
+  subtract the projection of Channels onto Cross before adding weighted
+  Cross. This asymmetric PCGrad variant preserves Cross. In D,
+  `grad_cosine` is measured before projection, `grad_share_cross` after.
+  The reported scalar loss describes the unprojected objective.
