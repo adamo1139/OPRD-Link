@@ -216,6 +216,7 @@ def main():
     p.add_argument("--d62-source")
     p.add_argument("--cross-share", type=float)
     p.add_argument("--project-channels", action="store_true")
+    p.add_argument("--feature-match", action="store_true")
     p.add_argument("--d51", action="store_true")
     p.add_argument("--adapter")
     p.add_argument("--geometry-weight", type=float, default=1.0)
@@ -226,6 +227,8 @@ def main():
         not a.d62_source or a.cross_share not in (0.5, 0.8, 1.0)
     ):
         p.error("D63 requires D60 and a Cross share of 0.5, 0.8 or 1")
+    if a.feature_match and (a.cross_share != 0.5 or not a.d62_source):
+        p.error("Feature matching requires D60 and Cross share 0.5")
     if a.project_channels and a.cross_share != 0.5:
         p.error("D63-D requires the D63-A balance before projection")
     if a.d62_source and not (
@@ -850,6 +853,12 @@ def main():
                 )
                 if a.link06 == "d57-channels":
                     d48.random_groups(adapter.left, a.seed, ("hidden",))
+                    if a.feature_match:
+                        import match66
+
+                        match66.configure(
+                            adapter, teacher, train[offsets[:96]], a, rank, world
+                        )
                     if a.d62_source and a.cross_share is None:
                         import flex55
 

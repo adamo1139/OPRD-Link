@@ -107,7 +107,16 @@ def geometry(mode, states, aux, ts, ta, left, right, *, audit=False, ablation=No
         for i in range(depth):
             x, y = feature(states, i, key, aux), feature(ts, i, key, ta)
             perms = ()
-            if ablation in PCA_ABLATIONS:
+            if "feature_match" in left:
+                match = left["feature_match"]
+                x = ((x.float() - match["sm"][i]) @ match["sb"][i]) * match["sign"][i]
+                y = (y.float() - match["tm"][i]) @ match["tb"][i]
+                perms = (
+                    left["pca_groups"][i]
+                    if "pca_groups" in left
+                    else left[key]["perm"][i, i]
+                )
+            elif ablation in PCA_ABLATIONS:
                 if ablation == "center":
                     x, y = [v - right[key]["mean"][i] for v in (x, y)]
                 else:

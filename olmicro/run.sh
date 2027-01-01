@@ -96,7 +96,7 @@ case "$mode" in
         bash run.sh "$trial"
     done
     exit 0;;
- d62|d63|d63-a|d63-b|d63-c|d63-d)
+ d62|d63|d63-a|d63-b|d63-c|d63-d|d66)
     export DD_SIZE=300m-31250
     ROOT="$ROOT/datadecide-$DD_SIZE"
     variant=flex
@@ -108,6 +108,7 @@ case "$mode" in
             d63-b) balance=(--cross-share 1);;
             d63-c) balance=(--cross-share 0.8);;
             d63-d) balance=(--cross-share 0.5 --project-channels);;
+            d66) balance=(--cross-share 0.5 --feature-match);;
         esac
     fi
     entry=cpt.py
