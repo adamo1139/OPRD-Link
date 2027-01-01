@@ -217,6 +217,7 @@ def main():
     p.add_argument("--cross-share", type=float)
     p.add_argument("--project-channels", action="store_true")
     p.add_argument("--feature-match", action="store_true")
+    p.add_argument("--mfu-peak-tflops", type=float, default=None)
     p.add_argument("--d51", action="store_true")
     p.add_argument("--adapter")
     p.add_argument("--geometry-weight", type=float, default=1.0)
@@ -235,7 +236,7 @@ def main():
         a.d51
         and a.link06 == "d57-channels"
         and datadecide.SIZE == "300m-31250"
-        and a.sequences == 12800
+        and a.sequences == (51200 if a.feature_match else 12800)
         and a.lr == 5e-6
         and a.eval_every == 50
         and not a.adapter
@@ -272,7 +273,7 @@ def main():
             (earlier_student or (a.d50_a and datadecide.SIZE == "300m"))
             and a.datadecide
             and a.calibration == 4096
-            and a.batch == 64
+            and a.batch == (256 if a.feature_match else 64)
             and a.seed == 221
             and not a.channel_ablation
             and not a.smoke
@@ -507,12 +508,16 @@ def main():
                     or any(
                         cfg[k] != getattr(a, k)
                         for k in (
-                            "seed",
-                            "batch",
-                            "micro",
-                            "prefix",
-                            "response",
-                            "calibration",
+                            ("seed", "response", "calibration")
+                            if a.feature_match
+                            else (
+                                "seed",
+                                "batch",
+                                "micro",
+                                "prefix",
+                                "response",
+                                "calibration",
+                            )
                         )
                     )
                 ):
@@ -1122,6 +1127,8 @@ def main():
         seen += len(group)
         if a.link45:
             response_total += int(extra["response_tokens"])
+        if a.feature_match:
+            torch.cuda.synchronize()
         row = dict(
             step=step,
             loss=loss.item() / (1 if outer else world),
@@ -1133,6 +1140,41 @@ def main():
             step_seconds=time.monotonic() - tick,
             eta_hours=(time.monotonic() - start) / step * (a.steps - step) / 3600,
         )
+        if a.feature_match:
+            import mfu
+
+            gpu_name = torch.cuda.get_device_name(local)
+            peak = a.mfu_peak_tflops
+            if peak is None and "RTX 3090" in gpu_name:
+                peak = 142.0
+            if peak is not None:
+                transformer_parameters = sum(
+                    p.numel() for p in student.model.layers.parameters()
+                )
+                flop, utilization = mfu.estimate(
+                    student.config,
+                    transformer_parameters,
+                    student.config.vocab_size,
+                    a.prefix,
+                    a.response,
+                    len(group),
+                    row["step_seconds"],
+                    world,
+                    peak,
+                )
+                row.update(
+                    mfu_estimate=utilization,
+                    mfu_estimate_pct=100 * utilization,
+                    estimated_model_flops=flop,
+                    mfu_peak_tflops_per_gpu=peak,
+                )
+            elif step == 1 and rank == 0:
+                print(
+                    "MFU unavailable for GPU",
+                    gpu_name,
+                    "set --mfu-peak-tflops",
+                    flush=True,
+                )
         if a.bench_steps and step == a.steps:
             torch.cuda.synchronize()
             dist.barrier()

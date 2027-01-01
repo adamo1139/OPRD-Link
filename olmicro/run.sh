@@ -113,9 +113,16 @@ case "$mode" in
     fi
     entry=cpt.py
     source_run="$ROOT/runs/night-d60-20270101-134525"
+    batch_args=(--batch 64 --micro 8 --sequences 12800)
+    if [[ "$mode" == d66 ]]; then
+        batch_args=(--batch 256 --micro 32 --sequences 51200 --prefix 1024 --response 256)
+        if [[ -n "${MFU_PEAK_TFLOPS:-}" ]]; then
+            batch_args+=(--mfu-peak-tflops "$MFU_PEAK_TFLOPS")
+        fi
+    fi
     set -- --datadecide --late-student --link45 --d51 --link06 d57-channels \
         --d62-source "$source_run" "${balance[@]}" --d48 channels --geometry-weight 1 \
-        --batch 64 --micro 8 --seed 221 --lr 5e-6 --sequences 12800 \
+        "${batch_args[@]}" --seed 221 --lr 5e-6 \
         --calibration 4096 --eval-every 50 --rolling-every 100;;
  d65|d65-audit)
     export DD_SIZE=300m-31250 HF_HUB_OFFLINE=1
