@@ -116,7 +116,7 @@ case "$mode" in
     source_run="$ROOT/runs/night-d60-20270101-134525"
     batch_args=(--batch 64 --micro 8 --sequences 12800)
     if [[ "$mode" == d67 ]]; then
-        batch_args=(--batch 256 --micro 32 --sequences 51200 --prefix 1024 --response 256)
+        batch_args=(--batch 256 --micro 32 --sequences 51200 --prefix 512 --response 256)
         if [[ -n "${MFU_PEAK_TFLOPS:-}" ]]; then
             batch_args+=(--mfu-peak-tflops "$MFU_PEAK_TFLOPS")
         fi
