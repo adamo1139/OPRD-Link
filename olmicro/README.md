@@ -761,3 +761,25 @@ window IDs across the run, excluding the 512 Dolma evaluation windows.
 Under `datadecide-300m-31250/runs/night-d60-*/`, follow `channels.log`
 and check `summary.json`. Exports include one rolling model every 100
 steps and the final `channels/step_03000`. These omit optimizer and RNG state.
+
+### D61 — read-only D60 audit
+
+Run `bash olmicro/run.sh d61-audit` on eight GPUs. The latest D60 run
+with channels/args.json is selected. Pass `--run /path/to/night-d60-...`
+to select a particular run. The audit compares the initial student to
+the latest completed export, including rolling saves. Nothing is trained.
+Live console output is mirrored to a sibling log. Each snapshot is saved
+to the audit directory in report.json.
+
+The first 64 reserved windows provide real tokens for representation
+measurements. Each rank fits an orthogonal rotation on four windows in
+teacher PCA coordinates and checks it on four different windows.
+U-CKA matrices (student rows, teacher columns), RMS ratios, retained
+variance and cosine scores are averaged across the eight ranks.
+Three more batches of 64 held-out prompts are shared between snapshots.
+Channels and 0.1 × Cross use fresh on-policy continuations. CE uses
+the original Dolma continuations. These are diagnostic gradients.
+The audit averages gradients across ranks before computing dot products,
+then averages Gram matrices over batches. Norms are RMS norms across
+batches. Share is the Channels norm divided by the sum of both component
+norms. Undefined cosines are null. No optimizer or clipping is applied.

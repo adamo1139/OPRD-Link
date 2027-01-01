@@ -341,6 +341,19 @@ class TestDataDecide(unittest.TestCase):
                     if mode == "d57-channels":
                         expected = expected + distances["pca-random"]
                     torch.testing.assert_close(loss, expected)
+                    if mode == "d57-channels":
+                        import audit61
+
+                        g, x = net(t, ids, mask, top, 221, audit_terms=True)
+                        torch.testing.assert_close((g + x) / mask.sum(), loss)
+                        probe = audit61.probe(net, t, ids, 8, 8, 221)
+                        stats61 = audit61.summarize(probe["grad"]["blocks"])
+                        self.assertGreater(stats61["channels_share"], 0)
+                        self.assertLess(stats61["channels_share"], 1)
+                        self.assertIsNotNone(stats61["total_ce"])
+                        self.assertTrue(
+                            all(param.grad is None for param in s.parameters())
+                        )
                 elif mode == "d56-c":
                     torch.testing.assert_close(
                         stats["original_final_distance"], stats["final_norm_distance"]

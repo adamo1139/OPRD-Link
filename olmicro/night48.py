@@ -37,6 +37,21 @@ def scale(audit, mode):
     return min(10.0, 0.5 * g["top16"]["all"]["norm"] / norm)
 
 
+def live_run(cmd, path):
+    """Mirror merged worker output to the terminal and the existing run log."""
+    with subprocess.Popen(["tee", str(path)], stdin=subprocess.PIPE) as tee:
+        try:
+            code = subprocess.run(
+                cmd,
+                stdout=tee.stdin,
+                stderr=subprocess.STDOUT,
+                env=dict(os.environ, PYTHONUNBUFFERED="1"),
+            ).returncode
+        finally:
+            tee.stdin.close()
+    return code or tee.returncode
+
+
 def main():
     parser = argparse.ArgumentParser()
     group = parser.add_mutually_exclusive_group()
@@ -97,16 +112,7 @@ def run(dd, reuse_calibration=None, *, d51=False, experiment=None):
     def execute(name, entry, *flags):
         cmd = launch + [entry, "--root", str(root), "--out", str(out / name), *flags]
         print(time.ctime(), name, "free GiB", round(free(), 2), flush=True)
-        with (out / (name + ".log")).open("w") as log:
-            code = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT).returncode
-        if code:
-            lines = (out / (name + ".log")).read_text(errors="replace").splitlines()
-            start = next(
-                (i for i, line in enumerate(lines) if "Traceback" in line),
-                max(0, len(lines) - 40),
-            )
-            print("\n".join(lines[start : start + 50]), file=sys.stderr, flush=True)
-        return code
+        return live_run(cmd, out / (name + ".log"))
 
     audit_flags = []
     if dd:
