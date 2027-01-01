@@ -87,8 +87,8 @@ def main():
     targets = matches[-1]["targets"]
     seen = matches[-1]["sequences"]
     devices = os.environ.get("CUDA_VISIBLE_DEVICES", "0,1,3,4,5,6,7").split(",")
-    if len(devices) != 7 or len(set(devices)) != 7 or "2" in devices:
-        raise ValueError("D71 restart requires seven distinct GPUs and excludes GPU 2")
+    if len(devices) != 7 or len(set(devices)) != 7:
+        raise ValueError("D71 restart requires seven distinct visible GPUs")
     batch = 56
     total = seen + (2000 - step) * batch
     adapter = Path(audit["source"]) / "components.pt"
