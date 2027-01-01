@@ -89,6 +89,12 @@ case "$mode" in
     set -- --datadecide --late-student --link45 --d48 channels --channel-ablation "${variant#channels-}" \
         --d50-a "$ROOT/runs/night-d49-20261230-142029" --sequences 3200 --calibration 4096 \
         --batch 64 --micro 8 --lr 2e-5 --seed 221 --eval-every 10 --rolling-every 0;;
+ d59)
+    export DD_SIZE=300m-38750 OL_ROOT="$ROOT/datadecide-300m-38750" HF_HUB_OFFLINE=1
+    export CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}
+    IFS=, read -ra dev <<< "$CUDA_VISIBLE_DEVICES"
+    [[ ${#dev[@]} == 8 ]] || { echo "D59 requires eight GPUs"; exit 1; }
+    exec flock -n "$ROOT/.d51.lock" "$PY" -u night48.py --d59;;
  d51)
     export OL_ROOT="$ROOT" CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7} HF_HUB_OFFLINE=1
     IFS=, read -ra dev <<< "$CUDA_VISIBLE_DEVICES"
@@ -240,7 +246,7 @@ PYBENCH
  pilot) bash run.sh smoke && exec bash run.sh train "$@"; exit 1;;
  smoke) set -- --steps 2 --smoke "$@";;
  train) ;;
- *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|d37|d38|d39|d40|d42|d43|d43-audit|d44|d44-audit|d45|d46-baseline|d46|d47|d48|d49-prepare|d49|d50-a|d50-link|d50-white|d50-v03|d50-v04|d50-ablation|d50-geometry|d50-v04-var|d50-v04-cov|d50-output|d50-v05|d50-v05-balanced|d51-ablation|d51-[a-h]|d51|d52|d52-[a-e]|d53|d53-[a-e]|d54|d54-diagonal|d54-b|d54-c|d54-bc|d54-long|d55-c|d55-long|d56-a|d56-b|d56-c|d56-bc|d57-b|d57-channels|d57|d58|dolma-eval|diloco|bench-diloco|probe'; exit 2;;
+ *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|d37|d38|d39|d40|d42|d43|d43-audit|d44|d44-audit|d45|d46-baseline|d46|d47|d48|d49-prepare|d49|d50-a|d50-link|d50-white|d50-v03|d50-v04|d50-ablation|d50-geometry|d50-v04-var|d50-v04-cov|d50-output|d50-v05|d50-v05-balanced|d51-ablation|d51-[a-h]|d51|d52|d52-[a-e]|d53|d53-[a-e]|d54|d54-diagonal|d54-b|d54-c|d54-bc|d54-long|d55-c|d55-long|d56-a|d56-b|d56-c|d56-bc|d57-b|d57-channels|d57|d58|d59|dolma-eval|diloco|bench-diloco|probe'; exit 2;;
 esac
 test -s "$ROOT/test.npy" || { echo 'Run prepare first'; exit 1; }
 export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}

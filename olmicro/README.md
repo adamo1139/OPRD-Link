@@ -732,3 +732,20 @@ then keep LR constant through step 5000 without a time limit. The 320,000
 prompts reuse shuffled training windows after exhausting the first pass,
 always excluding the Dolma holdout. Evaluate at 0, 1, 5 and every 50 steps.
 Keep one rolling export every 100 steps and the final step_05000.
+
+### D59 — earlier 300M student
+
+Run `bash olmicro/run.sh d59` from the repository root with eight GPUs
+and 6 GiB free. This prepares step38750-seed-default in a separate
+`datadecide-300m-38750` directory and shares the original D49 teacher
+(step45787-seed-default), WikiText and Dolma data. It fits fresh calibration
+on 4096 prompts, evaluates student, teacher and 50/50 weight merge on the
+same 512 reserved windows, then trains D58's hidden PCA Channels + 0.1
+sampled logit loss for 1000 updates at 5e-6 (20 warmup, batch 64, seed 221).
+Both sides use the teacher's 256 PCA axes at the same block index.
+The run requires matching hidden widths and depth.
+
+Under `runs/night-d59-*/`, follow `channels.log` during training and
+read `summary.json` for paired Dolma comparisons. WikiText and Dolma
+are evaluated at 0, 1, 5 and every 50 steps. One rolling export is kept
+every 100 steps and the final export is `channels/step_01000`.

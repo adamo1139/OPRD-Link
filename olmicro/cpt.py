@@ -234,17 +234,23 @@ def main():
     if a.link06:
         import link06
 
+        d59 = (
+            a.d51
+            and datadecide.SIZE == "300m-38750"
+            and a.link06 == "d57-channels"
+            and a.sequences == 64000
+            and a.lr == 5e-6
+        )
         if not (
-            a.d50_a
+            (d59 or (a.d50_a and datadecide.SIZE == "300m"))
             and a.datadecide
             and a.calibration == 4096
-            and datadecide.SIZE == "300m"
             and a.batch == 64
             and a.seed == 221
             and not a.channel_ablation
             and not a.smoke
         ):
-            p.error("Link v0.6 requires the original DataDecide 300M experiment")
+            p.error("Link v0.6 requires a supported DataDecide 300M pair")
         if (
             not a.ranking_source
             and a.link06 in ("b", "c", "d55-c")
@@ -260,9 +266,9 @@ def main():
         if a.link06.startswith("d57-"):
             pilot = a.sequences == 12800 and a.lr == 2e-5
             d58 = a.link06 == "d57-channels" and a.sequences == 320000 and a.lr == 5e-6
-            if a.anchor_source or a.budget_seconds or not (pilot or d58):
+            if a.anchor_source or a.budget_seconds or not (pilot or d58 or d59):
                 p.error(
-                    "Expected D57 (200 steps at 2e-5) or D58 (Channels, 5000 at 5e-6)"
+                    "Expected D57 (200 steps at 2e-5) or Channels at 5e-6 (D58 5000, D59 1000)"
                 )
         if a.anchor_source:
             a.anchor_source = str(a.anchor_source.resolve(strict=True))
@@ -609,7 +615,7 @@ def main():
 
             wb = wandb.init(
                 project="datadecide-oprd" if a.datadecide else "olmicro-oprd",
-                name=a.out.name,
+                name=a.out.parent.name if a.d51 and a.link06 else a.out.name,
                 dir=str(a.out),
                 config=meta,
             )

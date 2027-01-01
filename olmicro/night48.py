@@ -38,17 +38,34 @@ def scale(audit, mode):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--d59", action="store_true")
     parser.add_argument("--datadecide", action="store_true")
     parser.add_argument("--reuse-calibration", type=Path)
     args = parser.parse_args()
+    if args.d59:
+        root = Path(os.environ["OL_ROOT"])
+        if (
+            args.reuse_calibration
+            or args.datadecide
+            or os.environ.get("DD_SIZE") != "300m-38750"
+            or root.name != "datadecide-300m-38750"
+        ):
+            parser.error("Use bash olmicro/run.sh d59 for a fresh 38750 calibration")
+        if shutil.disk_usage(root.parent).free < 6 * GIB:
+            raise RuntimeError("D59 needs 6 GiB free before preparation")
+        subprocess.run([sys.executable, "-u", "datadecide.py", str(root)], check=True)
+        run(True, d59=True)
+        return
     dd = args.datadecide
     if args.reuse_calibration and not dd:
         parser.error("--reuse-calibration requires D49")
     run(dd, args.reuse_calibration)
 
 
-def run(dd, reuse_calibration=None, *, d51=False):
-    name = "d51" if d51 else "d49" if dd else "d48"
+def run(dd, reuse_calibration=None, *, d51=False, d59=False):
+    steps = 1000 if d59 else 200
+    single = d51 or d59
+    name = "d59" if d59 else "d51" if d51 else "d49" if dd else "d48"
     root = Path(os.environ["OL_ROOT"]).resolve(strict=True)
     out = root / "runs" / time.strftime(f"night-{name}-%Y%m%d-%H%M%S")
     out.mkdir()
@@ -84,7 +101,7 @@ def run(dd, reuse_calibration=None, *, d51=False):
 
     audit_flags = []
     if dd:
-        if free() < (4 if d51 else 10):
+        if free() < (4 if single else 10):
             raise RuntimeError("Insufficient disk space after preparation")
         calibration = out / "calibration"
         if reuse_calibration:
@@ -151,8 +168,10 @@ def run(dd, reuse_calibration=None, *, d51=False):
 
     record("audit", str(out / "audit/report.json"))
     print(summary["references"], flush=True)
+    if d59 and summary["references"]["teacher"]["delta"] >= 0:
+        raise ValueError("D59 gap requires a lower teacher NLL")
     finals = {}
-    for mode in ("channels",) if d51 else MODES:
+    for mode in ("channels",) if single else MODES:
         if free() < 4:
             record(mode, dict(skipped="low disk space"))
             break
@@ -171,14 +190,15 @@ def run(dd, reuse_calibration=None, *, d51=False):
         ):
             record(mode, dict(skipped="teacher fixed point check failed"))
             continue
-        weight = 1.0 if d51 else scale(audit, mode)
+        weight = 1.0 if single else scale(audit, mode)
         code = execute(
             mode,
             "cpt.py",
             "--link45",
             "--late-student",
             *(["--datadecide"] if dd else []),
-            *(["--d51"] if d51 else []),
+            *(["--d51"] if single else []),
+            *(["--link06", "d57-channels"] if d59 else []),
             "--adapter",
             str(adapter),
             "--d48",
@@ -192,13 +212,13 @@ def run(dd, reuse_calibration=None, *, d51=False):
             "--micro",
             "8",
             "--sequences",
-            "12800",
+            str(steps * 64),
             "--calibration",
             "4096",
             "--eval-every",
-            "20",
+            "50" if d59 else "20",
             "--rolling-every",
-            "50" if d51 else "0",
+            "100" if d59 else "50" if d51 else "0",
         )
         folder = out / mode
         if code:
@@ -217,8 +237,8 @@ def run(dd, reuse_calibration=None, *, d51=False):
         if (
             cfg["dolma_eval_ids"] != refs["ids"]
             or len(rows) != len(windows)
-            or rows[-1]["step"] != 200
-            or not (folder / "step_00200/checkpoint_complete").is_file()
+            or rows[-1]["step"] != steps
+            or not (folder / f"step_{steps:05d}/checkpoint_complete").is_file()
         ):
             raise ValueError(f"Inconsistent {name} run")
         finals[mode] = windows[-1]
@@ -233,6 +253,12 @@ def run(dd, reuse_calibration=None, *, d51=False):
         )
         for k in ("student", "teacher", "merge"):
             result["vs_" + k] = paired(windows[-1], refs[k])
+        if d59:
+            result.update(
+                gap_pct=rows[-1]["dolma_gap_closed_pct"],
+                wiki_delta=rows[-1]["delta_vs_student"],
+                best_gap_pct=best["dolma_gap_closed_pct"],
+            )
         if mode == "control":
             for variant, values in finals.items():
                 if variant != "control":
