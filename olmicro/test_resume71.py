@@ -60,7 +60,7 @@ class SevenGpuCommandTest(unittest.TestCase):
             with (
                 patch.dict(
                     os.environ,
-                    {"OL_ROOT": str(root), "CUDA_VISIBLE_DEVICES": "0,1,3,4,5,6,7"},
+                    {"OL_ROOT": str(root), "CUDA_VISIBLE_DEVICES": "0,1,2,3,4,5,6"},
                 ),
                 patch("sys.argv", ["resume71.py"]),
                 patch(

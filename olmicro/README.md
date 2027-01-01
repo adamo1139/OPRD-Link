@@ -1024,7 +1024,7 @@ kompletny rolling, zachowuje go, używa tej samej kalibracji i kolejności
 promptów, przechodzi do następnego batcha i zapisuje osobny run. Metryki
 odnoszą się do oryginalnego studenta; numeracja kroków jest ciągła. Optimizer
 i RNG startują od nowa, z 20-krokowym warm-upem LR; nie jest to bitowo
-dokładna kontynuacja. Wznowienie używa siedmiu GPU (0,1,3,4,5,6,7),
+dokładna kontynuacja. Wznowienie używa siedmiu GPU (domyślnie 0,1,2,3,4,5,6 po przenumerowaniu),
 batch 56 zamiast 64 i licznika już przetworzonych sekwencji do wyboru
 kolejnego promptu. Docelowy step pozostaje 2000, lecz zmienia się łączna
 liczba sekwencji. Wznowienie obsługuje także opcjonalne `--checkpoint`

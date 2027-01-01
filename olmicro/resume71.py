@@ -86,7 +86,7 @@ def main():
         raise ValueError(f"No training metrics at checkpoint step {step}")
     targets = matches[-1]["targets"]
     seen = matches[-1]["sequences"]
-    devices = os.environ.get("CUDA_VISIBLE_DEVICES", "0,1,3,4,5,6,7").split(",")
+    devices = os.environ.get("CUDA_VISIBLE_DEVICES", "0,1,2,3,4,5,6").split(",")
     if len(devices) != 7 or len(set(devices)) != 7:
         raise ValueError("D71 restart requires seven distinct visible GPUs")
     batch = 56
