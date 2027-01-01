@@ -7,12 +7,51 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn.functional as F
-from scipy.optimize import linear_sum_assignment
 
 import datadecide
 import dolma
 from night48 import read
 from train import load_transformers
+
+
+def linear_sum_assignment(cost):
+    """Find a minimum-cost assignment using the Hungarian algorithm."""
+    cost = np.asarray(cost, dtype=np.float64)
+    if cost.ndim != 2 or cost.shape[0] != cost.shape[1]:
+        raise ValueError("Expected a square cost matrix")
+    n = cost.shape[0]
+    u = np.zeros(n + 1)
+    v = np.zeros(n + 1)
+    match = np.zeros(n + 1, dtype=np.int64)
+    way = np.zeros(n + 1, dtype=np.int64)
+    for i in range(1, n + 1):
+        match[0] = i
+        j0 = 0
+        minimum = np.full(n + 1, np.inf)
+        used = np.zeros(n + 1, dtype=bool)
+        while True:
+            used[j0] = True
+            i0 = match[j0]
+            candidates = cost[i0 - 1] - u[i0] - v[1:]
+            improve = (~used[1:]) & (candidates < minimum[1:])
+            minimum[1:][improve] = candidates[improve]
+            way[1:][improve] = j0
+            remaining = np.where(used[1:], np.inf, minimum[1:])
+            j1 = int(np.argmin(remaining)) + 1
+            delta = minimum[j1]
+            u[match[used]] += delta
+            v[used] -= delta
+            minimum[~used] -= delta
+            j0 = j1
+            if match[j0] == 0:
+                break
+        while j0:
+            j1 = way[j0]
+            match[j0] = match[j1]
+            j0 = j1
+    cols = np.empty(n, dtype=np.int64)
+    cols[match[1:] - 1] = np.arange(n)
+    return np.arange(n), cols
 
 
 def centered(x, mean=None):
