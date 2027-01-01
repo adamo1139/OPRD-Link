@@ -222,6 +222,7 @@ def main():
     p.add_argument("--large-rollout", action="store_true")
     p.add_argument("--raw-oprd", action="store_true")
     p.add_argument("--simopd", action="store_true")
+    p.add_argument("--functional70", choices=["delta", "state"])
     p.add_argument("--mfu-peak-tflops", type=float, default=86.0)
     p.add_argument("--d51", action="store_true")
     p.add_argument("--adapter")
@@ -229,9 +230,9 @@ def main():
     p.add_argument("--datadecide", action="store_true")
     p.add_argument("--calibrate-only", action="store_true")
     a = p.parse_args()
-    if a.raw_oprd and a.simopd:
+    if sum(bool(x) for x in (a.raw_oprd, a.simopd, a.functional70)) > 1:
         p.error("Choose one distillation objective")
-    if (a.raw_oprd or a.simopd) and not (
+    if (a.raw_oprd or a.simopd or a.functional70) and not (
         a.datadecide
         and a.late_student
         and a.link45
@@ -406,7 +407,12 @@ def main():
         and not (
             a.late_student
             and a.link45
-            and (a.raw_oprd or a.simopd or (bool(a.d48) != a.calibrate_only))
+            and (
+                a.raw_oprd
+                or a.simopd
+                or a.functional70
+                or (bool(a.d48) != a.calibrate_only)
+            )
         )
     ):
         p.error("DataDecide needs D49 calibration or a D48 geometry variant")
@@ -435,6 +441,7 @@ def main():
         or a.white_geometry
         or a.raw_oprd
         or a.simopd
+        or a.functional70
         else (0 if logit_kd else 5)
     )
     if a.link45 and (
@@ -602,7 +609,9 @@ def main():
             root=str(a.root),
             out=str(a.out),
             world_size=world,
-            objective="simopd"
+            objective="functional70_" + a.functional70
+            if a.functional70
+            else "simopd"
             if a.simopd
             else "oprd_vanilla_raw"
             if a.raw_oprd
@@ -814,6 +823,7 @@ def main():
             if (
                 a.raw_oprd
                 or a.simopd
+                or a.functional70
                 or a.d48
                 or a.full_link_source
                 or a.white_geometry
@@ -855,11 +865,11 @@ def main():
     )
     if a.link45:
         count = max(a.sequences, a.calibration)
-        if a.raw_oprd or a.simopd:
+        if a.raw_oprd or a.simopd or a.functional70:
             import link06
         offsets = (
             link06.prompts(offsets, reserved, count, a.seed)
-            if a.link06 or a.raw_oprd or a.simopd
+            if a.link06 or a.raw_oprd or a.simopd or a.functional70
             else link45.training_ids(offsets, reserved, count)
         )
         if rank == 0:
@@ -876,7 +886,11 @@ def main():
                 prior = prior[: a.sequences]
             if offsets[: len(prior)].tolist() != prior:
                 raise ValueError("D49 training prompts changed")
-        if a.simopd:
+        if a.functional70:
+            import functional70
+
+            adapter = functional70.Objective(student, a.functional70)
+        elif a.simopd:
             import sim69
 
             adapter = sim69.Objective(student.model)
@@ -1011,7 +1025,10 @@ def main():
             device_ids=[local],
             broadcast_buffers=False,
             gradient_as_bucket_view=True,
-            find_unused_parameters=a.offline_rd or a.raw_oprd or a.simopd,
+            find_unused_parameters=a.offline_rd
+            or a.raw_oprd
+            or a.simopd
+            or bool(a.functional70),
         )
     params = list(student.parameters())
     masters = [torch.nn.Parameter(x.detach().float().clone()) for x in params]
@@ -1098,7 +1115,7 @@ def main():
                 print(
                     "D67 phase: generating 32 concurrent rollouts per GPU", flush=True
                 )
-            if a.raw_oprd or a.simopd:
+            if a.raw_oprd or a.simopd or a.functional70:
                 tokens, valid = link45.rollout(
                     student, windows[:, : a.prefix].contiguous(), a.response
                 )
@@ -1114,7 +1131,44 @@ def main():
                 )
             model.train()
             model.zero_grad(set_to_none=True)
-            if a.simopd:
+            if a.functional70:
+                # Identical deterministic sample on every rank and step. Uniform
+                # vocabulary subsampling is a restricted softmax, not full-vocab KL.
+                vocab = student.lm_head.weight.shape[0]
+                generator = torch.Generator().manual_seed(a.seed + 70)
+                sampled = (
+                    torch.randperm(vocab, generator=generator)[: min(256, vocab)]
+                    .sort()
+                    .values.to(tokens.device)
+                )
+                objective = torch.zeros((), device=tokens.device)
+                for i in range(len(tokens)):
+                    part, mask = tokens[i : i + 1], valid[i : i + 1]
+                    with torch.no_grad():
+                        target = functional70.capture(
+                            teacher, part, a.prefix, sampled, False
+                        )
+                    with model.no_sync() if i + 1 < len(tokens) else nullcontext():
+                        chunk = model(part, mask, target, sampled) / len(tokens)
+                        chunk.backward()
+                    objective.add_(chunk.detach())
+                    del target, chunk
+                for x, m in zip(params, masters, strict=True):
+                    m.grad = x.grad.float() if x.grad is not None else None
+                model.zero_grad(set_to_none=True)
+                count = valid.sum().detach().float()
+                dist.all_reduce(count)
+                info = {
+                    "functional_loss": objective.detach(),
+                    "response_tokens": count / world,
+                    "sampled_vocab": torch.tensor(
+                        float(len(sampled)), device=tokens.device
+                    ),
+                    "sampled_vocab_fraction": torch.tensor(
+                        len(sampled) / vocab, device=tokens.device
+                    ),
+                }
+            elif a.simopd:
                 vectors_s, vectors_t = [], []
                 objective = torch.zeros((), device=tokens.device)
                 for i in range(0, len(tokens), 4):
