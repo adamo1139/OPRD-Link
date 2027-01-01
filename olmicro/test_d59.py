@@ -12,6 +12,9 @@ class TestD59(unittest.TestCase):
     def test_d59(self):
         self.pipeline("d59", "300m-38750", 1000)
 
+    def test_d71(self):
+        self.pipeline("d71", "300m-38750", 2000)
+
     def test_d60(self):
         self.pipeline("d60", "300m-31250", 3000)
 

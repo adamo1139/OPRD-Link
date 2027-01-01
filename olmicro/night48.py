@@ -12,7 +12,11 @@ import sys
 import time
 
 GIB = 2**30
-CHANNEL_RUNS = {"d59": ("300m-38750", 1000), "d60": ("300m-31250", 3000)}
+CHANNEL_RUNS = {
+    "d59": ("300m-38750", 1000),
+    "d60": ("300m-31250", 3000),
+    "d71": ("300m-38750", 2000),
+}
 MODES = ("delta", "direct", "pca", "channels", "control")
 
 
