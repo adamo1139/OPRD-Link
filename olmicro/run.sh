@@ -116,6 +116,14 @@ case "$mode" in
         --d62-source "$source_run" "${balance[@]}" --d48 channels --geometry-weight 1 \
         --batch 64 --micro 8 --seed 221 --lr 5e-6 --sequences 12800 \
         --calibration 4096 --eval-every 50 --rolling-every 100;;
+ d64|d64-audit)
+    export DD_SIZE=300m-31250 HF_HUB_OFFLINE=1
+    ROOT="$ROOT/datadecide-$DD_SIZE"
+    run="$ROOT/runs/night-d60-20270101-134525"
+    out="$ROOT/runs/audit-d64-$(date +%Y%m%d-%H%M%S)"
+    echo "$out"
+    "$PY" -u audit64.py --root "$ROOT" --out "$out" --run "$run" 2>&1 | tee "$out.log"
+    exit 0;;
  d61|d61-audit)
     export DD_SIZE=300m-31250
     ROOT="$ROOT/datadecide-$DD_SIZE"
