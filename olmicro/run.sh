@@ -116,6 +116,31 @@ case "$mode" in
         --d62-source "$source_run" "${balance[@]}" --d48 channels --geometry-weight 1 \
         --batch 64 --micro 8 --seed 221 --lr 5e-6 --sequences 12800 \
         --calibration 4096 --eval-every 50 --rolling-every 100;;
+ d65|d65-audit)
+    export DD_SIZE=300m-31250 HF_HUB_OFFLINE=1
+    ROOT="$ROOT/datadecide-$DD_SIZE"
+    run="$ROOT/runs/night-d60-20270101-134525"
+    d60="$run/channels/rolling/step_00500"
+    mapfile -t d63runs < <(find "$ROOT/runs" -maxdepth 1 -type d -name 'balanced-d63-a-*' | sort)
+    ((${#d63runs[@]})) || { echo 'D63-A run missing'; exit 1; }
+    d63="${d63runs[-1]}/step_00200"
+    for checkpoint in "$d60" "$d63"; do
+        [[ -s "$checkpoint/model.safetensors" ]] || { echo "Missing checkpoint $checkpoint"; exit 1; }
+    done
+    out="$ROOT/runs/audit-d65-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$out"
+    echo "$out"
+    for name in original d60 d63; do
+        checkpoint=()
+        case "$name" in
+            d60) checkpoint=(--checkpoint "$d60");;
+            d63) checkpoint=(--checkpoint "$d63");;
+        esac
+        echo "D65 snapshot $name"
+        "$PY" -u audit64.py --root "$ROOT" --out "$out/$name" --run "$run" "${checkpoint[@]}" 2>&1 | tee "$out/$name.log"
+    done
+    "$PY" -u audit65.py "$out" 2>&1 | tee "$out/summary.log"
+    exit 0;;
  d64|d64-audit)
     export DD_SIZE=300m-31250 HF_HUB_OFFLINE=1
     ROOT="$ROOT/datadecide-$DD_SIZE"

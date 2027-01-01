@@ -111,6 +111,7 @@ def main():
     p.add_argument("--check-windows", type=int, default=32)
     p.add_argument("--positions", type=int, default=16)
     p.add_argument("--dim", type=int, default=128)
+    p.add_argument("--checkpoint", type=Path)
     a = p.parse_args()
     cfg = read(a.run / "channels/args.json")
     ids = cfg["dolma_eval_ids"][: a.fit_windows + a.check_windows]
@@ -134,6 +135,14 @@ def main():
         .eval()
         for role in ("student", "teacher")
     ]
+    if a.checkpoint:
+        from safetensors.torch import load_model
+
+        path = a.checkpoint / "model.safetensors"
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        load_model(models[0], str(path), strict=True, device="cuda")
+        print("Student checkpoint", a.checkpoint, flush=True)
     points = [[], []]
     for number, idx in enumerate(ids):
         tokens = (
@@ -166,6 +175,7 @@ def main():
     best = fit.argmax(1)
     output = dict(
         pair=cfg["pair"],
+        checkpoint=str(a.checkpoint) if a.checkpoint else "original",
         data_sha256=meta["sha256"],
         fit_ids=ids[: a.fit_windows],
         check_ids=ids[a.fit_windows :],
