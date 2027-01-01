@@ -213,12 +213,23 @@ def main():
     p.add_argument("--anchor-source", type=Path)
     p.add_argument("--ranking-source")
     p.add_argument("--channel-ablation")
+    p.add_argument("--d62-source")
     p.add_argument("--d51", action="store_true")
     p.add_argument("--adapter")
     p.add_argument("--geometry-weight", type=float, default=1.0)
     p.add_argument("--datadecide", action="store_true")
     p.add_argument("--calibrate-only", action="store_true")
     a = p.parse_args()
+    if a.d62_source and not (
+        a.d51
+        and a.link06 == "d57-channels"
+        and datadecide.SIZE == "300m-31250"
+        and a.sequences == 12800
+        and a.lr == 5e-6
+        and a.eval_every == 50
+        and not a.adapter
+    ):
+        p.error("D62 requires the 200-step 31250 Channels experiment")
     if a.ranking_source and not (
         str(a.anchor_source) == a.ranking_source
         and (
@@ -238,7 +249,10 @@ def main():
 
         earlier_student = (
             a.d51
-            and (datadecide.SIZE, a.sequences // 64) in CHANNEL_RUNS.values()
+            and (
+                a.d62_source
+                or (datadecide.SIZE, a.sequences // 64) in CHANNEL_RUNS.values()
+            )
             and a.link06 == "d57-channels"
             and a.sequences % 64 == 0
             and a.lr == 5e-6
@@ -340,7 +354,7 @@ def main():
         ):
             p.error("D50-A requires DataDecide Channels with unit weight")
         a.d50_a = str(a.d50_a)
-    source_run = a.full_link_source or a.d50_a
+    source_run = a.d62_source or a.full_link_source or a.d50_a
     if source_run:
         audit = json.loads((Path(source_run) / "audit/report.json").read_text())
         a.adapter = str(Path(audit["source"]) / "components.pt")
@@ -467,7 +481,16 @@ def main():
                     audit["pair"] != spec.LATE_PAIR
                     or audit["dataset_sha256"] != manifest["sha256"]
                     or audit["options"] != a.link_options
-                    or cfg["objective"] != "d49_channels"
+                    or cfg["objective"]
+                    != ("link06_d57-channels" if a.d62_source else "d49_channels")
+                    or (
+                        a.d62_source
+                        and (
+                            cfg["pair"] != spec.LATE_PAIR
+                            or cfg["lr"] != a.lr
+                            or cfg["steps"] != 3000
+                        )
+                    )
                     or cfg["dolma_eval_ids"] != ids.tolist()
                     or a.dolma_windows != len(ids)
                     or any(
@@ -482,7 +505,9 @@ def main():
                         )
                     )
                 ):
-                    raise ValueError("Incompatible D49 calibration, data or settings")
+                    raise ValueError(
+                        f"Incompatible calibration, data or settings at {source_run}"
+                    )
             reserved = ids
             ids = ids[: a.dolma_windows]
         if a.smoke:
@@ -615,13 +640,22 @@ def main():
                 meta["link_options"].update(
                     hidden_loss="pca-random", dim=256, groups=4, channel=8
                 )
+        if a.d62_source:
+            import d62
+
+            meta["link_options"].update(
+                selection="teacher_gradient", ranking_windows=128
+            )
+            baseline = d62.reference(previous, a.steps, a.dolma_eval_ids)
         (a.out / "args.json").write_text(json.dumps(meta, indent=2))
         if not (a.smoke or a.no_wandb):
             import wandb
 
             wb = wandb.init(
                 project="datadecide-oprd" if a.datadecide else "olmicro-oprd",
-                name=a.out.parent.name if a.d51 and a.link06 else a.out.name,
+                name=a.out.parent.name
+                if a.d51 and a.link06 and not a.d62_source
+                else a.out.name,
                 dir=str(a.out),
                 config=meta,
             )
@@ -709,6 +743,12 @@ def main():
             current = reference if initial_step else dolma_values(student)
             result.update(eval_dolma.dolma_metrics(current, reference, teacher_dolma))
             if (a.d48 or a.full_link_source or a.white_geometry) and rank == 0:
+                if a.d62_source:
+                    result.update(
+                        d62.compare(
+                            baseline, 0 if initial_step else step, nll, current.tolist()
+                        )
+                    )
                 with (a.out / "windows.jsonl").open("a") as f:
                     print(json.dumps(current.tolist(), allow_nan=False), file=f)
         return result
@@ -749,6 +789,8 @@ def main():
             (a.out / "prompt_ids.json").write_text(json.dumps(offsets.tolist()))
         if source_run:
             prior = json.loads((previous / "prompt_ids.json").read_text())
+            if a.d62_source and len(prior) < len(offsets):
+                raise ValueError("D60 prompt list truncated")
             if a.link06:
                 prior = prior[: min(len(offsets), len(prior))]
             if a.channel_ablation:
@@ -785,6 +827,22 @@ def main():
                 adapter.left["link06_mode"] = a.link06
                 if a.link06 == "d57-channels":
                     d48.random_groups(adapter.left, a.seed, ("hidden",))
+                    if a.d62_source:
+                        import flex55
+
+                        if rank == 0:
+                            print(
+                                "D62 ranking 1024 PCA directions per block on 128 training windows",
+                                flush=True,
+                            )
+                        flex55.configure(
+                            adapter,
+                            teacher,
+                            train[offsets[: a.calibration]],
+                            a,
+                            rank,
+                            world,
+                        )
             elif a.link06:
                 link06.prepare(adapter, teacher, train[offsets[:192]], a, rank)
                 if a.link06 == "d56-a":

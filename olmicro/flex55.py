@@ -83,13 +83,19 @@ def configure(adapter, teacher, windows, a, rank, world):
         report = dict(
             selected=idx.tolist(),
             mean_abs_gradient=importance.tolist(),
-            overlap_with_d54_c=overlap,
+            **(
+                {"overlap_with_d60": overlap}
+                if getattr(a, "d62_source", None)
+                else {"overlap_with_d54_c": overlap}
+            ),
             windows=128,
             targets=128 * a.response,
         )
         (a.out / "ranking.json").write_text(json.dumps(report, allow_nan=False))
         print(
-            "D55-C shared directions with D54-C per block (out of 256)",
+            "D62 shared directions with D60 per block (out of 256)"
+            if getattr(a, "d62_source", None)
+            else "D55-C shared directions with D54-C per block (out of 256)",
             overlap,
             flush=True,
         )

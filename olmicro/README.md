@@ -783,3 +783,19 @@ The audit averages gradients across ranks before computing dot products,
 then averages Gram matrices over batches. Norms are RMS norms across
 batches. Share is the Channels norm divided by the sum of both component
 norms. Undefined cosines are null. No optimizer or clipping is applied.
+
+### D62 — gradient selection on the D60 pair
+
+Run `bash olmicro/run.sh d62` on eight GPUs. The run starts from the
+original 300M step31250 student and uses the D60 calibration and prompt
+order from `night-d60-20270101-134525`. The first 128 training windows
+supply real next-token targets for scoring each block's 1024 PCA axes by
+mean absolute projected teacher NLL gradient. Keep 256 axes per block,
+in PCA order, fixed for all 200 steps. This adapts the feature selection
+idea from Flex-KD. The D60 Channels objective, random grouping, Cross
+weight of 0.1, LR 5e-6, batch 64 and seed 221 stay fixed.
+
+Check ranking.json for overlap with the original 256 directions. Logs
+include paired Dolma NLL differences and SE, and WikiText NLL differences
+against D60 at 0, 1, 5 and every 50 steps. Negative differences favor D62.
+Rolling weights at 100 and final weights at 200 go under flex-d62-*.
