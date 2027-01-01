@@ -223,6 +223,9 @@ def main():
     p.add_argument("--raw-oprd", action="store_true")
     p.add_argument("--simopd", action="store_true")
     p.add_argument("--functional70", choices=["delta", "state"])
+    p.add_argument("--resume-d71", type=Path)
+    p.add_argument("--resume-step", type=int, default=0)
+    p.add_argument("--resume-targets", type=int, default=0)
     p.add_argument("--mfu-peak-tflops", type=float, default=86.0)
     p.add_argument("--d51", action="store_true")
     p.add_argument("--adapter")
@@ -230,6 +233,23 @@ def main():
     p.add_argument("--datadecide", action="store_true")
     p.add_argument("--calibrate-only", action="store_true")
     a = p.parse_args()
+    if a.resume_d71:
+        if not (
+            datadecide.SIZE == "300m-38750"
+            and a.d51
+            and a.link06 == "d57-channels"
+            and a.sequences == 128000
+            and a.batch == 64
+            and 0 < a.resume_step < 2000
+            and a.resume_step % 100 == 0
+            and a.resume_targets >= 0
+        ):
+            p.error("Invalid D71 restart settings")
+        a.resume_d71 = str(a.resume_d71.resolve(strict=True))
+        if not (Path(a.resume_d71) / "checkpoint_complete").is_file():
+            p.error("Incomplete D71 rolling checkpoint")
+    elif a.resume_step or a.resume_targets:
+        p.error("Resume step and targets require a checkpoint")
     if sum(bool(x) for x in (a.raw_oprd, a.simopd, a.functional70)) > 1:
         p.error("Choose one distillation objective")
     if (a.raw_oprd or a.simopd or a.functional70) and not (
@@ -859,6 +879,20 @@ def main():
             **initial,
         )
     )
+    if a.resume_d71:
+        load_model(
+            student,
+            str(Path(a.resume_d71) / "model.safetensors"),
+            strict=True,
+            device="cuda",
+        )
+        resumed = validate()
+        log(dict(step=a.resume_step, resumed_from=a.resume_d71, **resumed))
+        if rank == 0:
+            print(
+                f"Restarting after step {a.resume_step}; new optimizer and {a.warmup_steps}-step warmup",
+                flush=True,
+            )
     train = torch.from_numpy(mix)
     offsets = torch.randperm(
         len(train), generator=torch.Generator().manual_seed(a.seed)
@@ -1010,6 +1044,13 @@ def main():
             return
         torch.cuda.empty_cache()
     offsets = offsets[: a.sequences]
+    if a.resume_d71:
+        original_prompts = json.loads(
+            (Path(a.resume_d71).parent.parent / "prompt_ids.json").read_text()
+        )
+        if offsets.tolist() != original_prompts[: len(offsets)]:
+            raise ValueError("D71 original prompt order differs")
+        offsets = offsets[a.resume_step * a.batch :]
     model = (
         adapter
         if a.link45
@@ -1089,14 +1130,14 @@ def main():
                 f"SimOPD bank ready: {len(bank[0])} paired warmup responses", flush=True
             )
     start = time.monotonic()
-    seen = 0
-    response_total = 0
+    seen = a.resume_step * a.batch
+    response_total = a.resume_targets
     best_step, best_nll, first_hit = 0, float("inf"), None
     if a.link06:
         goal = teacher_dolma + 0.2 * (reference.mean().item() - teacher_dolma)
         if rank == 0:
             print("Target Dolma NLL", goal, flush=True)
-    for step, group in enumerate(offsets.split(a.batch), 1):
+    for step, group in enumerate(offsets.split(a.batch), a.resume_step + 1):
         if a.bench_steps and step == 3:
             torch.cuda.synchronize()
             dist.barrier()
@@ -1329,7 +1370,9 @@ def main():
                 m.grad = x.grad.float()
             dist.all_reduce(loss)
         norm = torch.nn.utils.clip_grad_norm_(masters, 1.0, error_if_nonfinite=True)
-        opt.param_groups[0]["lr"] = lr = scheduled_lr(a.lr, step, a.warmup_steps)
+        opt.param_groups[0]["lr"] = lr = scheduled_lr(
+            a.lr, step - a.resume_step, a.warmup_steps
+        )
         opt.step()
         opt.zero_grad(set_to_none=True)
         if outer:
@@ -1360,7 +1403,10 @@ def main():
             sequences=seen,
             targets=response_total if a.link45 else seen * a.length,
             step_seconds=time.monotonic() - tick,
-            eta_hours=(time.monotonic() - start) / step * (a.steps - step) / 3600,
+            eta_hours=(time.monotonic() - start)
+            / (step - a.resume_step)
+            * (a.steps - step)
+            / 3600,
         )
         if a.feature_match:
             import mfu

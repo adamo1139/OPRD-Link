@@ -1,0 +1,148 @@
+"""Restart the latest complete D71 rolling checkpoint with a fresh optimizer."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+
+from night48 import live_run
+
+
+def candidates(root):
+    runs = root / "runs"
+    folders = list(runs.glob("night-d71-*/channels")) + list(runs.glob("d71-resume-*"))
+    for folder in folders:
+        if folder.is_symlink() or not (folder / "args.json").is_file():
+            continue
+        for checkpoint in (folder / "rolling").glob("step_*"):
+            if checkpoint.is_symlink() or not re.fullmatch(
+                r"step_\d{5}", checkpoint.name
+            ):
+                continue
+            step = int(checkpoint.name[5:])
+            if (
+                0 < step < 2000
+                and step % 100 == 0
+                and all(
+                    (checkpoint / name).is_file()
+                    for name in ("checkpoint_complete", "model.safetensors")
+                )
+            ):
+                yield checkpoint, step
+
+
+def origin_run(folder):
+    seen = set()
+    while True:
+        if folder in seen:
+            raise ValueError("Cyclic resume history")
+        seen.add(folder)
+        cfg = json.loads((folder / "args.json").read_text())
+        prior = cfg.get("resume_d71")
+        if not prior:
+            if (
+                not re.fullmatch(r"night-d71-\d{8}-\d{6}", folder.parent.name)
+                or folder.name != "channels"
+            ):
+                raise ValueError(f"Not an original D71 run: {folder}")
+            return folder.parent
+        folder = Path(prior).resolve(strict=True).parent.parent
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--checkpoint", type=Path, help="Optional explicit rolling checkpoint"
+    )
+    args = parser.parse_args()
+    root = Path(os.environ["OL_ROOT"]).resolve(strict=True)
+    if root.name != "datadecide-300m-38750":
+        parser.error("Use bash olmicro/run.sh d71-resume")
+    available = list(candidates(root))
+    if args.checkpoint:
+        chosen = args.checkpoint.resolve(strict=True)
+        available = [
+            (path, step) for path, step in available if path.resolve() == chosen
+        ]
+    if not available:
+        raise SystemExit("No complete D71 rolling checkpoint found")
+    checkpoint, step = max(available, key=lambda x: (x[0].stat().st_mtime_ns, x[1]))
+    folder = checkpoint.parent.parent
+    original = origin_run(folder)
+    audit = json.loads((original / "audit/report.json").read_text())
+    cfg = json.loads((folder / "args.json").read_text())
+    if cfg["steps"] != 2000 or cfg["objective"] != "link06_d57-channels":
+        raise ValueError("Unexpected D71 training configuration")
+    rows = [
+        json.loads(x)
+        for x in (folder / "metrics.jsonl").read_text().splitlines()
+        if x.strip()
+    ]
+    matches = [r for r in rows if r.get("step") == step and "targets" in r]
+    if not matches:
+        raise ValueError(f"No training metrics at checkpoint step {step}")
+    targets = matches[-1]["targets"]
+    adapter = Path(audit["source"]) / "components.pt"
+    if not adapter.is_file():
+        raise ValueError(f"Original calibration missing: {adapter}")
+    out = root / "runs" / time.strftime("d71-resume-%Y%m%d-%H%M%S")
+    cmd = [
+        sys.executable,
+        "-m",
+        "torch.distributed.run",
+        "--standalone",
+        "--nproc-per-node=8",
+        "cpt.py",
+        "--root",
+        str(root),
+        "--out",
+        str(out),
+        "--datadecide",
+        "--late-student",
+        "--link45",
+        "--d51",
+        "--link06",
+        "d57-channels",
+        "--adapter",
+        str(adapter),
+        "--d48",
+        "channels",
+        "--geometry-weight",
+        "1",
+        "--lr",
+        "5e-6",
+        "--batch",
+        "64",
+        "--micro",
+        "8",
+        "--sequences",
+        "128000",
+        "--calibration",
+        "4096",
+        "--eval-every",
+        "50",
+        "--rolling-every",
+        "100",
+        "--resume-d71",
+        str(checkpoint),
+        "--resume-step",
+        str(step),
+        "--resume-targets",
+        str(targets),
+    ]
+    os.environ["D48_SHA"] = audit["adapter_sha256"]
+    print(f"Resuming {checkpoint} at step {step}; output {out}", flush=True)
+    print(
+        "Fresh optimizer and RNG; 20-step LR warmup. Original checkpoint remains untouched.",
+        flush=True,
+    )
+    code = live_run(cmd, Path(str(out) + ".log"))
+    if code:
+        raise SystemExit(code)
+
+
+if __name__ == "__main__":
+    main()
