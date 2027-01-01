@@ -1,4 +1,4 @@
-"""Approximate dense model FLOPs for D66, excluding auxiliary operations."""
+"""Approximate dense model FLOPs for D66 and D67, excluding auxiliary operations."""
 
 
 def estimate(

@@ -96,7 +96,7 @@ case "$mode" in
         bash run.sh "$trial"
     done
     exit 0;;
- d62|d63|d63-a|d63-b|d63-c|d63-d|d66)
+ d62|d63|d63-a|d63-b|d63-c|d63-d|d66|d67)
     export DD_SIZE=300m-31250
     ROOT="$ROOT/datadecide-$DD_SIZE"
     variant=flex
@@ -109,12 +109,13 @@ case "$mode" in
             d63-c) balance=(--cross-share 0.8);;
             d63-d) balance=(--cross-share 0.5 --project-channels);;
             d66) balance=(--cross-share 0.5 --feature-match);;
+            d67) balance=(--cross-share 0.5 --feature-match --large-rollout);;
         esac
     fi
     entry=cpt.py
     source_run="$ROOT/runs/night-d60-20270101-134525"
     batch_args=(--batch 64 --micro 8 --sequences 12800)
-    if [[ "$mode" == d66 ]]; then
+    if [[ "$mode" == d67 ]]; then
         batch_args=(--batch 256 --micro 32 --sequences 51200 --prefix 1024 --response 256)
         if [[ -n "${MFU_PEAK_TFLOPS:-}" ]]; then
             batch_args+=(--mfu-peak-tflops "$MFU_PEAK_TFLOPS")
@@ -320,7 +321,7 @@ PYBENCH
  pilot) bash run.sh smoke && exec bash run.sh train "$@"; exit 1;;
  smoke) set -- --steps 2 --smoke "$@";;
  train) ;;
- *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|d37|d38|d39|d40|d42|d43|d43-audit|d44|d44-audit|d45|d46-baseline|d46|d47|d48|d49-prepare|d49|d50-a|d50-link|d50-white|d50-v03|d50-v04|d50-ablation|d50-geometry|d50-v04-var|d50-v04-cov|d50-output|d50-v05|d50-v05-balanced|d51-ablation|d51-[a-h]|d51|d52|d52-[a-e]|d53|d53-[a-e]|d54|d54-diagonal|d54-b|d54-c|d54-bc|d54-long|d55-c|d55-long|d56-a|d56-b|d56-c|d56-bc|d57-b|d57-channels|d57|d58|d59|d60|d61-audit|d62|d63|d63-a|d63-b|d63-c|d63-d|d63-bcd|dolma-eval|diloco|bench-diloco|probe'; exit 2;;
+ *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|d37|d38|d39|d40|d42|d43|d43-audit|d44|d44-audit|d45|d46-baseline|d46|d47|d48|d49-prepare|d49|d50-a|d50-link|d50-white|d50-v03|d50-v04|d50-ablation|d50-geometry|d50-v04-var|d50-v04-cov|d50-output|d50-v05|d50-v05-balanced|d51-ablation|d51-[a-h]|d51|d52|d52-[a-e]|d53|d53-[a-e]|d54|d54-diagonal|d54-b|d54-c|d54-bc|d54-long|d55-c|d55-long|d56-a|d56-b|d56-c|d56-bc|d57-b|d57-channels|d57|d58|d59|d60|d61-audit|d62|d63|d63-a|d63-b|d63-c|d63-d|d63-bcd|d66|d67|dolma-eval|diloco|bench-diloco|probe'; exit 2;;
 esac
 test -s "$ROOT/test.npy" || { echo 'Run prepare first'; exit 1; }
 export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}

@@ -217,7 +217,8 @@ def main():
     p.add_argument("--cross-share", type=float)
     p.add_argument("--project-channels", action="store_true")
     p.add_argument("--feature-match", action="store_true")
-    p.add_argument("--mfu-peak-tflops", type=float, default=None)
+    p.add_argument("--large-rollout", action="store_true")
+    p.add_argument("--mfu-peak-tflops", type=float, default=86.0)
     p.add_argument("--d51", action="store_true")
     p.add_argument("--adapter")
     p.add_argument("--geometry-weight", type=float, default=1.0)
@@ -230,13 +231,15 @@ def main():
         p.error("D63 requires D60 and a Cross share of 0.5, 0.8 or 1")
     if a.feature_match and (a.cross_share != 0.5 or not a.d62_source):
         p.error("Feature matching requires D60 and Cross share 0.5")
+    if a.large_rollout and not a.feature_match:
+        p.error("Large rollout requires feature matching")
     if a.project_channels and a.cross_share != 0.5:
         p.error("D63-D requires the D63-A balance before projection")
     if a.d62_source and not (
         a.d51
         and a.link06 == "d57-channels"
         and datadecide.SIZE == "300m-31250"
-        and a.sequences == (51200 if a.feature_match else 12800)
+        and a.sequences == (51200 if a.large_rollout else 12800)
         and a.lr == 5e-6
         and a.eval_every == 50
         and not a.adapter
@@ -273,7 +276,7 @@ def main():
             (earlier_student or (a.d50_a and datadecide.SIZE == "300m"))
             and a.datadecide
             and a.calibration == 4096
-            and a.batch == (256 if a.feature_match else 64)
+            and a.batch == (256 if a.large_rollout else 64)
             and a.seed == 221
             and not a.channel_ablation
             and not a.smoke
@@ -509,7 +512,7 @@ def main():
                         cfg[k] != getattr(a, k)
                         for k in (
                             ("seed", "response", "calibration")
-                            if a.feature_match
+                            if a.large_rollout
                             else (
                                 "seed",
                                 "batch",
@@ -1145,8 +1148,6 @@ def main():
 
             gpu_name = torch.cuda.get_device_name(local)
             peak = a.mfu_peak_tflops
-            if peak is None and "RTX 3090" in gpu_name:
-                peak = 142.0
             if peak is not None:
                 transformer_parameters = sum(
                     p.numel() for p in student.model.layers.parameters()
