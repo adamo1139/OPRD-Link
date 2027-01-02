@@ -189,12 +189,13 @@ case "$mode" in
     ROOT="$ROOT/datadecide-$DD_SIZE"
     variant=audit
     entry=audit61.py;;
- d71-resume)
+ d71-resume|d71-extend)
     export DD_SIZE=300m-38750 OL_ROOT="$ROOT/datadecide-300m-38750" HF_HUB_OFFLINE=1
     export CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6}
     IFS=, read -ra dev <<< "$CUDA_VISIBLE_DEVICES"
     [[ ${#dev[@]} == 7 ]] || { echo "D71 restart requires seven GPUs"; exit 1; }
     "$PY" -c 'import sys, torch; n = torch.cuda.device_count(); print(f"D71 restart: {n} visible CUDA devices", flush=True); sys.exit(0 if n == 7 else "Check CUDA_VISIBLE_DEVICES and nvidia-smi before restarting")'
+    if [[ "$mode" == d71-extend ]]; then set -- --extend "$@"; fi
     exec flock -n "$ROOT/.d51.lock" "$PY" -u resume71.py "$@";;
  d59|d60|d71)
     if [[ "$mode" == d60 ]]; then DD_SIZE=300m-31250; else DD_SIZE=300m-38750; fi
@@ -354,7 +355,7 @@ PYBENCH
  pilot) bash run.sh smoke && exec bash run.sh train "$@"; exit 1;;
  smoke) set -- --steps 2 --smoke "$@";;
  train) ;;
- *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|d37|d38|d39|d40|d42|d43|d43-audit|d44|d44-audit|d45|d46-baseline|d46|d47|d48|d49-prepare|d49|d50-a|d50-link|d50-white|d50-v03|d50-v04|d50-ablation|d50-geometry|d50-v04-var|d50-v04-cov|d50-output|d50-v05|d50-v05-balanced|d51-ablation|d51-[a-h]|d51|d52|d52-[a-e]|d53|d53-[a-e]|d54|d54-diagonal|d54-b|d54-c|d54-bc|d54-long|d55-c|d55-long|d56-a|d56-b|d56-c|d56-bc|d57-b|d57-channels|d57|d58|d59|d60|d71|d71-resume|d61-audit|d62|d63|d63-a|d63-b|d63-c|d63-d|d63-bcd|d66|d67|d68|d69|d70-a|d70-b|dolma-eval|diloco|bench-diloco|probe'; exit 2;;
+ *) echo 'Use bash olmicro/run.sh prepare|smoke|train|pilot|d33|d34|d35|d36|d37|d38|d39|d40|d42|d43|d43-audit|d44|d44-audit|d45|d46-baseline|d46|d47|d48|d49-prepare|d49|d50-a|d50-link|d50-white|d50-v03|d50-v04|d50-ablation|d50-geometry|d50-v04-var|d50-v04-cov|d50-output|d50-v05|d50-v05-balanced|d51-ablation|d51-[a-h]|d51|d52|d52-[a-e]|d53|d53-[a-e]|d54|d54-diagonal|d54-b|d54-c|d54-bc|d54-long|d55-c|d55-long|d56-a|d56-b|d56-c|d56-bc|d57-b|d57-channels|d57|d58|d59|d60|d71|d71-resume|d71-extend|d61-audit|d62|d63|d63-a|d63-b|d63-c|d63-d|d63-bcd|d66|d67|d68|d69|d70-a|d70-b|dolma-eval|diloco|bench-diloco|probe'; exit 2;;
 esac
 test -s "$ROOT/test.npy" || { echo 'Run prepare first'; exit 1; }
 export HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}

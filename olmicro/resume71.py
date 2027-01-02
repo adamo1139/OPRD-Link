@@ -11,20 +11,25 @@ import time
 from night48 import live_run
 
 
-def candidates(root):
+def candidates(root, extend=False):
     runs = root / "runs"
     folders = list(runs.glob("night-d71-*/channels")) + list(runs.glob("d71-resume-*"))
+    if extend:
+        folders += list(runs.glob("d71-extend-*"))
     for folder in folders:
         if folder.is_symlink() or not (folder / "args.json").is_file():
             continue
-        for checkpoint in (folder / "rolling").glob("step_*"):
+        checkpoints = list((folder / "rolling").glob("step_*"))
+        if extend:
+            checkpoints += [folder / "step_02000"]
+        for checkpoint in checkpoints:
             if checkpoint.is_symlink() or not re.fullmatch(
                 r"step_\d{5}", checkpoint.name
             ):
                 continue
             step = int(checkpoint.name[5:])
             if (
-                0 < step < 2000
+                ((0 < step < 2000) if not extend else (2000 <= step < 10000))
                 and step % 100 == 0
                 and all(
                     (checkpoint / name).is_file()
@@ -49,7 +54,8 @@ def origin_run(folder):
             ):
                 raise ValueError(f"Not an original D71 run: {folder}")
             return folder.parent
-        folder = Path(prior).resolve(strict=True).parent.parent
+        parent = Path(prior).resolve(strict=True).parent
+        folder = parent.parent if parent.name == "rolling" else parent
 
 
 def main():
@@ -57,11 +63,14 @@ def main():
     parser.add_argument(
         "--checkpoint", type=Path, help="Optional explicit rolling checkpoint"
     )
+    parser.add_argument(
+        "--extend", action="store_true", help="Continue D71 through step 10000"
+    )
     args = parser.parse_args()
     root = Path(os.environ["OL_ROOT"]).resolve(strict=True)
     if root.name != "datadecide-300m-38750":
         parser.error("Use bash olmicro/run.sh d71-resume")
-    available = list(candidates(root))
+    available = list(candidates(root, extend=args.extend))
     if args.checkpoint:
         chosen = args.checkpoint.resolve(strict=True)
         available = [
@@ -70,11 +79,12 @@ def main():
     if not available:
         raise SystemExit("No complete D71 rolling checkpoint found")
     checkpoint, step = max(available, key=lambda x: (x[0].stat().st_mtime_ns, x[1]))
-    folder = checkpoint.parent.parent
+    parent = checkpoint.parent
+    folder = parent.parent if parent.name == "rolling" else parent
     original = origin_run(folder)
     audit = json.loads((original / "audit/report.json").read_text())
     cfg = json.loads((folder / "args.json").read_text())
-    if cfg["steps"] != 2000 or cfg["objective"] != "link06_d57-channels":
+    if cfg["steps"] not in (2000, 10000) or cfg["objective"] != "link06_d57-channels":
         raise ValueError("Unexpected D71 training configuration")
     rows = [
         json.loads(x)
@@ -90,11 +100,18 @@ def main():
     if len(devices) != 7 or len(set(devices)) != 7:
         raise ValueError("D71 restart requires seven distinct visible GPUs")
     batch = 56
-    total = seen + (2000 - step) * batch
+    end = 10000 if args.extend else 2000
+    total = seen + (end - step) * batch
     adapter = Path(audit["source"]) / "components.pt"
     if not adapter.is_file():
         raise ValueError(f"Original calibration missing: {adapter}")
-    out = root / "runs" / time.strftime("d71-resume-%Y%m%d-%H%M%S")
+    out = (
+        root
+        / "runs"
+        / time.strftime(
+            ("d71-extend-" if args.extend else "d71-resume-") + "%Y%m%d-%H%M%S"
+        )
+    )
     cmd = [
         sys.executable,
         "-m",
@@ -136,6 +153,8 @@ def main():
         str(checkpoint),
         "--resume-step",
         str(step),
+        "--resume-end",
+        str(end),
         "--resume-targets",
         str(targets),
         "--resume-sequences",

@@ -1029,3 +1029,11 @@ batch 56 zamiast 64 i licznika już przetworzonych sekwencji do wyboru
 kolejnego promptu. Docelowy step pozostaje 2000, lecz zmienia się łączna
 liczba sekwencji. Wznowienie obsługuje także opcjonalne `--checkpoint`
 z pełną ścieżką. Wynik wznowionego D71 nie został jeszcze przekazany.
+
+D71 można przedłużyć od ukończonego `step_02000` o 8000 aktualizacji do
+step 10000 poleceniem `bash olmicro/run.sh d71-extend`. Kontynuacja używa
+siedmiu GPU, batch 56 i oryginalnej kalibracji, wydłuża deterministyczną
+kolejność promptów i sprawdza istniejący prefiks. Optimizer i RNG zaczynają
+od nowa, z warm-upem przez 20 kroków. Metryki i rolling co 100 kroków
+zapisywane są w osobnym runie; ponowne `d71-extend` po awarii wybierze jego
+najnowszy kompletny rolling lub final step 2000. Final to step 10000.

@@ -225,6 +225,7 @@ def main():
     p.add_argument("--functional70", choices=["delta", "state"])
     p.add_argument("--resume-d71", type=Path)
     p.add_argument("--resume-step", type=int, default=0)
+    p.add_argument("--resume-end", type=int, default=2000)
     p.add_argument("--resume-targets", type=int, default=0)
     p.add_argument("--resume-sequences", type=int, default=0)
     p.add_argument("--mfu-peak-tflops", type=float, default=86.0)
@@ -241,8 +242,10 @@ def main():
             and a.link06 == "d57-channels"
             and a.batch in (56, 64)
             and a.resume_sequences > 0
-            and a.sequences == a.resume_sequences + (2000 - a.resume_step) * a.batch
-            and 0 < a.resume_step < 2000
+            and a.sequences
+            == a.resume_sequences + (a.resume_end - a.resume_step) * a.batch
+            and a.resume_end in (2000, 10000)
+            and 0 < a.resume_step < a.resume_end
             and a.resume_step % 100 == 0
             and a.resume_targets >= 0
         ):
@@ -598,7 +601,7 @@ def main():
         a.dolma_eval_seed = eval_dolma.EVAL_SEED
     if a.smoke:
         a.sequences = min(a.sequences, 2 * a.batch)
-    a.steps = 2000 if a.resume_d71 else (a.sequences + a.batch - 1) // a.batch
+    a.steps = a.resume_end if a.resume_d71 else (a.sequences + a.batch - 1) // a.batch
     path = a.root / student_dir if distilling else a.root / "runs" / SOURCE
     if not distilling:
         check_source(path)
@@ -1048,11 +1051,17 @@ def main():
         torch.cuda.empty_cache()
     offsets = offsets[: a.sequences]
     if a.resume_d71:
-        original_prompts = json.loads(
-            (Path(a.resume_d71).parent.parent / "prompt_ids.json").read_text()
+        resume_parent = Path(a.resume_d71).parent
+        resume_folder = (
+            resume_parent.parent if resume_parent.name == "rolling" else resume_parent
         )
-        if offsets.tolist() != original_prompts[: len(offsets)]:
-            raise ValueError("D71 original prompt order differs")
+        original_prompts = json.loads((resume_folder / "prompt_ids.json").read_text())
+        overlap = min(len(offsets), len(original_prompts))
+        if (
+            overlap < a.resume_sequences
+            or offsets[:overlap].tolist() != original_prompts[:overlap]
+        ):
+            raise ValueError("D71 original prompt order differs or is incomplete")
         offsets = offsets[a.resume_sequences :]
     model = (
         adapter

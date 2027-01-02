@@ -79,3 +79,53 @@ class SevenGpuCommandTest(unittest.TestCase):
                 "--resume-targets": "12345",
             }.items():
                 self.assertEqual(cmd[cmd.index(key) + 1], value)
+
+
+class ExtendCommandTest(unittest.TestCase):
+    def test_completed_d71_is_extended_by_8000_steps(self):
+        import os
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "datadecide-300m-38750"
+            run = root / "runs/night-d71-20270101-190000"
+            folder = run / "channels"
+            ckpt = folder / "step_02000"
+            ckpt.mkdir(parents=True)
+            (ckpt / "checkpoint_complete").touch()
+            (ckpt / "model.safetensors").touch()
+            (folder / "args.json").write_text(
+                json.dumps({"steps": 2000, "objective": "link06_d57-channels"})
+            )
+            (folder / "metrics.jsonl").write_text(
+                json.dumps({"step": 2000, "targets": 12345, "sequences": 120000}) + "\n"
+            )
+            calibration = run / "calibration"
+            calibration.mkdir()
+            (calibration / "components.pt").touch()
+            (run / "audit").mkdir()
+            (run / "audit/report.json").write_text(
+                json.dumps({"source": str(calibration), "adapter_sha256": "x"})
+            )
+            commands = []
+            with (
+                patch.dict(
+                    os.environ,
+                    {"OL_ROOT": str(root), "CUDA_VISIBLE_DEVICES": "0,1,2,3,4,5,6"},
+                ),
+                patch("sys.argv", ["resume71.py", "--extend"]),
+                patch(
+                    "resume71.live_run",
+                    side_effect=lambda cmd, path: commands.append(cmd) or 0,
+                ),
+            ):
+                resume71.main()
+            cmd = commands[0]
+            for key, value in {
+                "--batch": "56",
+                "--sequences": "568000",
+                "--resume-sequences": "120000",
+                "--resume-step": "2000",
+                "--resume-end": "10000",
+            }.items():
+                self.assertEqual(cmd[cmd.index(key) + 1], value)
